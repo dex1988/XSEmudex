@@ -106,6 +106,7 @@ private slots:
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
+    void larpMoreBetterSetsItsLmbTomlOnlyRowsInTheFile();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void larpGimzzyLaunchesAsItsPackage();
     void larpGimzzyOffersItsLaunchersSettings();
@@ -118,6 +119,7 @@ private slots:
     void aWithdrawnRunnerInstallsNoMoreButKeepsPlaying();
     void aRunnerOnAForgeIsFetchedFromIt();
     void darnerNoLongerCarriesVictoryNvidiaSettings();
+    void aSettingSetsItsKeyInTheRunnersOwnFile();
     void sandbarRunner();
     void optionAndSettingVariablesAreNeverInherited();
     void sandbarSettingsReachItsRuns();
@@ -1176,7 +1178,7 @@ void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
     for (const RunnerSpec::Setting& s : l->settings) {
         QVERIFY2(s.values.first().isEmpty(), qPrintable(s.key));
         QVERIFY2(s.category != SettingCategory::Other, qPrintable(s.key));
-        QVERIFY2(!s.variable.isEmpty() || !s.runnerArguments.isEmpty(), qPrintable(s.key));
+        QVERIFY2(!s.variable.isEmpty() || !s.runnerArguments.isEmpty() || s.file == QLatin1String("{runnerDir}/lmb.toml"), qPrintable(s.key));
     }
     const struct {
         const char* key;
@@ -1289,6 +1291,106 @@ void TestRunners::larpMoreBetterOffersItsLaunchersSettingsAsVariables()
         const QProcessEnvironment left = l->processEnvironment(tokens, {}, false, {{QString::fromLatin1(c.key), QString()}});
         QVERIFY2(!left.contains(QString::fromLatin1(c.variable)), c.variable);
     }
+}
+
+// The settings its launcher writes into lmb.toml with no variable to set them by: each choice sets its key in the
+// lmb.toml --config names, in its registry table, and Default leaves the file as F10 saved it.
+void TestRunners::larpMoreBetterSetsItsLmbTomlOnlyRowsInTheFile()
+{
+    resetLocations();
+    const RunnerSpec* l = Runners::find(QStringLiteral("larp-more-better"));
+    QVERIFY(l);
+    QVERIFY(l->launchArgs.contains(QStringLiteral("{runnerDir}\\lmb.toml")));
+    const struct {
+        const char* key;
+        const char* fileKey;
+        const char* value;
+    } chosen[] = {
+        {"motionBlur", "graphics.motion_blur", "false"},
+        {"motionBlurStrength", "graphics.motion_blur_scale", "0.5"},
+        {"motionBlurLimit", "graphics.motion_blur_limit", "8.0"},
+        {"softShadows", "graphics.soft_shadows", "\"high\""},
+        {"sunShadows", "graphics.directional_shadow_quality", "\"ultra\""},
+        {"localShadows", "graphics.local_shadow_quality", "\"low\""},
+        {"volumetrics", "graphics.volumetrics_quality", "\"medium\""},
+        {"reflections", "graphics.reflection_quality", "\"high\""},
+        {"water", "graphics.water_quality", "\"default\""},
+        {"objectDetail", "graphics.lod_scale", "\"1.5\""},
+        {"renderScale", "graphics.scaling_mode", "\"3/4\""},
+        {"titleTaa", "graphics.taa", "\"0\""},
+        {"rawReflections", "graphics.rr_raw", "true"},
+        {"hdrPaperWhite", "display.hdr_paper_white", "300"},
+        {"gamma", "display.gamma", "18"},
+        {"firstPersonFov", "controls.first_person_fov", "90"},
+        {"keyboardDriving", "controls.keyboard_driving", "true"},
+        {"kbmPreset", "controls.preset", "\"classic\""},
+        {"mouseSensitivity", "controls.sensitivity", "1.5"},
+        {"invertMouseY", "controls.invert_y", "true"},
+    };
+    QVariantMap overrides;
+    for (const auto& c : chosen) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->file, QStringLiteral("{runnerDir}/lmb.toml"));
+        QCOMPARE(row->fileKey, QString::fromLatin1(c.fileKey));
+        QVERIFY2(row->values.contains(QString::fromLatin1(c.value)), c.key);
+        QCOMPARE(row->labels.first(), QStringLiteral("Default (F10's)"));
+        overrides.insert(QString::fromLatin1(c.key), QString::fromLatin1(c.value));
+    }
+    // right after Default, the registry's default, which writes it back over what F10 saved
+    const struct {
+        const char* key;
+        const char* value;
+    } own[] = {
+        {"motionBlur", "true"},         {"motionBlurStrength", "1.0"}, {"motionBlurLimit", "16.0"},  {"softShadows", "\"default\""},
+        {"water", "\"default\""},       {"objectDetail", "\"default\""}, {"renderScale", "\"default\""}, {"titleTaa", "\"default\""},
+        {"rawReflections", "false"},    {"hdrPaperWhite", "203"},      {"gamma", "15"},              {"firstPersonFov", "0"},
+        {"keyboardDriving", "false"},   {"kbmPreset", "\"default\""},  {"mouseSensitivity", "1.0"},  {"invertMouseY", "false"},
+    };
+    for (const auto& c : own) {
+        const auto row = std::find_if(l->settings.begin(), l->settings.end(), [&c](const RunnerSpec::Setting& s) { return s.key == QLatin1String(c.key); });
+        QVERIFY2(row != l->settings.end(), c.key);
+        QCOMPARE(row->values.value(1), QString::fromLatin1(c.value));
+    }
+    // left out: tree tessellation (larp.exe turns it back off without a variable the entry clears) and turning the
+    // keyboard and mouse off (the keyboard would press nothing)
+    for (const RunnerSpec::Setting& s : l->settings)
+        QVERIFY2(!s.fileKey.endsWith(QLatin1String("tree_tessellation")) && s.fileKey != QLatin1String("controls.kbm_enabled"), qPrintable(s.key));
+
+    const auto tokens = l->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QString file = QDir(l->homeDir()).filePath(QStringLiteral("lmb.toml"));
+    QFile::remove(QDir(l->dataDir()).filePath(QStringLiteral("app/lmb.toml")));
+    const QByteArray saved("[graphics]\nupscaler = \"dlss\"\nmotion_blur = true\n\n[controls.bindings]\njump = \"space\"\n");
+    QVERIFY(QDir().mkpath(QFileInfo(file).absolutePath()));
+    const auto put = [&file](const QByteArray& bytes) {
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    const auto read = [&file]() {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    put(saved);
+    QCOMPARE(l->writeConfig(tokens), QString());
+    QCOMPARE(read(), saved);
+    QCOMPARE(l->writeConfig(tokens, overrides), QString());
+    const QString text = QString::fromUtf8(read());
+    QVERIFY2(text.startsWith(QLatin1String("[graphics]\nupscaler = \"dlss\"\nmotion_blur = false\nmotion_blur_scale = 0.5\n")), qPrintable(text));
+    QVERIFY2(text.contains(QLatin1String("\n[controls.bindings]\njump = \"space\"\n")), qPrintable(text));
+    for (const auto& c : chosen) {
+        const QString key = QString::fromLatin1(c.fileKey);
+        const qsizetype dot = key.lastIndexOf(QLatin1Char('.'));
+        const QString header = QLatin1Char('[') + key.left(dot) + QStringLiteral("]\n");
+        const qsizetype at = text.indexOf(header);
+        QVERIFY2(at >= 0, c.fileKey);
+        const qsizetype end = text.indexOf(QStringLiteral("\n["), at + header.size());
+        QVERIFY2(text.mid(at, end < 0 ? -1 : end - at).contains(QLatin1Char('\n') + key.mid(dot + 1) + QStringLiteral(" = ") + QString::fromLatin1(c.value) + QLatin1Char('\n')), c.fileKey);
+    }
+    // they reach larp.exe through the file only
+    QCOMPARE(l->runArguments(tokens, {}, overrides), l->runArguments(tokens, {}, {}));
+    QVERIFY(!l->processEnvironment(tokens, {}, false, overrides).contains(QStringLiteral("LARP_HDR_PAPER_WHITE")));
+    QFile::remove(file);
 }
 
 // Clancy starts the way its author's launcher does (apps/clancy-launcher/src/play.rs at its tag): only its own
@@ -2884,6 +2986,142 @@ void TestRunners::sandbarInstallsFromItsZip()
     const auto metadata = QJsonDocument::fromJson(record.readAll()).object();
     QCOMPARE(metadata.value(QStringLiteral("version")).toString(), spec.pinnedVersion());
     QCOMPARE(metadata.value(QStringLiteral("executable")).toString(), QStringLiteral("victory.exe"));
+}
+
+// A choice written into the runner's own TOML file: only that key's line changes (or is added to its table,
+// or the table to the file), every other line, table and comment stays, and at the default the file is never touched.
+void TestRunners::aSettingSetsItsKeyInTheRunnersOwnFile()
+{
+    const auto set = [](const char* text, const char* key, const char* value) {
+        return RunnerSpec::withTomlValue(QString::fromUtf8(text), QString::fromLatin1(key), QString::fromLatin1(value)).value_or(QStringLiteral("(left)"));
+    };
+    const char* saved = "# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n\n"
+                        "# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n";
+    // the key in its table: that line, its indentation kept; the same key in another table stays
+    QCOMPARE(set(saved, "graphics.motion_blur", "false"),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = false\n\n"
+                            "# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n"));
+    QCOMPARE(set(saved, "graphics.game.motion_blur", "false"),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n\n"
+                            "# the title's\n[graphics.game]\nmotion_blur = false\n[display]\ngamma = 15\n"));
+    // the key not in its table: after the table's last line, before the comment of the next
+    QCOMPARE(set(saved, "graphics.soft_shadows", "\"high\""),
+             QStringLiteral("# saved by F10\n[meta]\nprofile = \"custom\"\n\n[graphics]\nupscaler = \"dlss\" # its own\n  motion_blur = true\n"
+                            "soft_shadows = \"high\"\n\n# the title's\n[graphics.game]\nmotion_blur = true\n[display]\ngamma = 15\n"));
+    QCOMPARE(set(saved, "display.hdr_paper_white", "300"), QString::fromUtf8(saved) + QStringLiteral("hdr_paper_white = 300\n"));
+    // the table not in the file: added at its end
+    QCOMPARE(set(saved, "controls.invert_y", "true"), QString::fromUtf8(saved) + QStringLiteral("\n[controls]\ninvert_y = true\n"));
+    QCOMPARE(set("", "controls.invert_y", "true"), QStringLiteral("[controls]\ninvert_y = true\n"));
+    QCOMPARE(set("[display]\ngamma = 15", "controls.invert_y", "true"), QStringLiteral("[display]\ngamma = 15\n\n[controls]\ninvert_y = true\n"));
+    // a quoted key and a spaced header are the same key and table, the key kept as spelt; CRLF lines stay
+    QCOMPARE(set("[ display ]\r\n\"gamma\" = 15\r\n", "display.gamma", "20"), QStringLiteral("[ display ]\r\n\"gamma\" = 20\r\n"));
+    QCOMPARE(set("[display]\r\nhdr = true\r\n", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20\r\n"));
+    QCOMPARE(set("[display]\r\nhdr = true", "display.gamma", "20"), QStringLiteral("[display]\r\nhdr = true\r\ngamma = 20"));
+    QCOMPARE(set("[display]\r\n", "controls.preset", "\"vodka\""), QStringLiteral("[display]\r\n\r\n[controls]\r\npreset = \"vodka\"\r\n"));
+    // a key whose name starts the same is another key; an array of tables is not the table
+    QCOMPARE(set("[graphics]\nmotion_blur_scale = 1.0\n", "graphics.motion_blur", "false"),
+             QStringLiteral("[graphics]\nmotion_blur_scale = 1.0\nmotion_blur = false\n"));
+    // the key defined by a dotted key, at the root or under a parent table: that line
+    QCOMPARE(set("graphics.motion_blur = true\n[display]\ngamma = 15\n", "graphics.motion_blur", "false"),
+             QStringLiteral("graphics.motion_blur = false\n[display]\ngamma = 15\n"));
+    QCOMPARE(set("[graphics]\n  game.motion_blur = true # F10's\n", "graphics.game.motion_blur", "false"),
+             QStringLiteral("[graphics]\n  game.motion_blur = false\n"));
+    QCOMPARE(set("[graphics]\n\"game\" . 'motion_blur' = true\n", "graphics.game.motion_blur", "false"),
+             QStringLiteral("[graphics]\n\"game\" . 'motion_blur' = false\n"));
+    // its table made by dotted keys: the key goes beside them as one, since a [table] header would define it twice
+    QCOMPARE(set("graphics.upscaler = \"dlss\"\n\n[display]\ngamma = 15\n", "graphics.motion_blur", "false"),
+             QStringLiteral("graphics.upscaler = \"dlss\"\ngraphics.motion_blur = false\n\n[display]\ngamma = 15\n"));
+    QCOMPARE(set("[graphics]\ngame.lod = 1\n", "graphics.game.motion_blur", "false"), QStringLiteral("[graphics]\ngame.lod = 1\ngame.motion_blur = false\n"));
+    // a table header under the key's table is no definition of it: its own header is added
+    QCOMPARE(set("[graphics.game]\nlod = 1\n", "graphics.motion_blur", "false"), QStringLiteral("[graphics.game]\nlod = 1\n\n[graphics]\nmotion_blur = false\n"));
+    // a value over several lines is skipped whole: a line inside it is no key
+    QCOMPARE(set("[graphics]\nlist = [\n  \"x\",\n  { motion_blur = 1 },\n]\nnote = \"\"\"\nmotion_blur = 1\n\"\"\"\n", "graphics.motion_blur", "false"),
+             QStringLiteral("[graphics]\nlist = [\n  \"x\",\n  { motion_blur = 1 },\n]\nnote = \"\"\"\nmotion_blur = 1\n\"\"\"\nmotion_blur = false\n"));
+    // held in a form this does not edit: left as it is
+    for (const char* held : {"graphics = { motion_blur = true }\n", "graphics = { upscaler = \"dlss\" }\n", "[graphics]\nmotion_blur = { on = true }\n",
+                             "[graphics]\nmotion_blur = [\n  true,\n]\n", "[graphics]\nmotion_blur = \"\"\"\ntrue\n\"\"\"\n", "[[graphics]]\nmotion_blur = true\n",
+                             "[graphics.motion_blur]\non = true\n", "graphics = 1\n"})
+        QVERIFY2(!RunnerSpec::withTomlValue(QString::fromUtf8(held), QStringLiteral("graphics.motion_blur"), QStringLiteral("false")), held);
+    QVERIFY(!RunnerSpec::withTomlValue(QStringLiteral("[graphics]\ngame = { lod = 1 }\n"), QStringLiteral("graphics.game.motion_blur"), QStringLiteral("false")));
+
+    resetLocations();
+    RunnerSpec spec;
+    spec.id = QStringLiteral("file-keys");
+    spec.name = QStringLiteral("File keys");
+    const auto setting = [](const char* key, const char* fileKey, const QStringList& values) {
+        RunnerSpec::Setting s;
+        s.key = QString::fromLatin1(key);
+        s.label = s.key;
+        s.file = QStringLiteral("{runnerDir}/lmb.toml");
+        s.fileKey = QString::fromLatin1(fileKey);
+        s.values = values;
+        s.labels = values;
+        return s;
+    };
+    spec.settings = {setting("motionBlur", "graphics.motion_blur", {QString(), QStringLiteral("true"), QStringLiteral("false")}),
+                     setting("gamma", "display.gamma", {QString(), QStringLiteral("10"), QStringLiteral("20")})};
+    const auto tokens = spec.tokens({}, {}, {}, QStringLiteral("lockhart"), 0);
+    const QString file = QDir(spec.dataDir()).filePath(QStringLiteral("lmb.toml"));
+    const auto read = [&file]() {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto write = [&file](const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    QFile::remove(file);
+
+    // at the default, or with a choice the runner does not declare, no file is made or touched
+    QCOMPARE(spec.writeConfig(tokens), QString());
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("maybe")}}), QString());
+    QVERIFY(!QFileInfo::exists(file));
+    const QByteArray mine("# mine\n[display]\ngamma = 12 # F10's\n\n[graphics]\nupscaler = \"fsr\"\n");
+    write(mine);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QString()}}), QString());
+    QCOMPARE(read(), mine);
+
+    // no file: one with just the chosen keys
+    QFile::remove(file);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("false")}}), QString());
+    QCOMPARE(read(), QByteArray("[graphics]\nmotion_blur = false\n"));
+
+    // a file of its own: only the chosen keys change, both in one write, and back again to another choice
+    write(mine);
+    const QVariantMap both{{QStringLiteral("motionBlur"), QStringLiteral("false")}, {QStringLiteral("gamma"), QStringLiteral("20")}};
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("# mine\n[display]\ngamma = 20\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = false\n"));
+    const QDateTime written = QFileInfo(file).lastModified();
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(QFileInfo(file).lastModified(), written); // nothing to change: not written again
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("true")}, {QStringLiteral("gamma"), QStringLiteral("10")}}), QString());
+    QCOMPARE(read(), QByteArray("# mine\n[display]\ngamma = 10\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = true\n"));
+    // a key held in an inline table is left as it is, byte for byte, and the run goes on with the others set
+    const QRegularExpression warned(QStringLiteral("graphics\\.motion_blur is left as it is in .*lmb\\.toml"));
+    write("graphics = { motion_blur = true }\n[display]\ngamma = 12\n");
+    QTest::ignoreMessage(QtWarningMsg, warned);
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("graphics = { motion_blur = true }\n[display]\ngamma = 20\n"));
+    const QByteArray inline_("graphics = { motion_blur = true }\n");
+    write(inline_);
+    QTest::ignoreMessage(QtWarningMsg, warned);
+    QCOMPARE(spec.writeConfig(tokens, {{QStringLiteral("motionBlur"), QStringLiteral("false")}}), QString());
+    QCOMPARE(read(), inline_);
+    // a byte order mark stays
+    write("\xEF\xBB\xBF[display]\r\ngamma = 12\r\n");
+    QCOMPARE(spec.writeConfig(tokens, both), QString());
+    QCOMPARE(read(), QByteArray("\xEF\xBB\xBF[display]\r\ngamma = 20\r\n\r\n[graphics]\r\nmotion_blur = false\r\n"));
+    // back at the default the file keeps what it has, as the runner's own menu saved it
+    const QByteArray menu("# mine\n[display]\ngamma = 25\n\n[graphics]\nupscaler = \"fsr\"\nmotion_blur = true\n");
+    write(menu);
+    QCOMPARE(spec.writeConfig(tokens, {}), QString());
+    QCOMPARE(read(), menu);
+    // the choice reaches the run through the file only
+    QCOMPARE(spec.runArguments(tokens, {}, both), spec.runArguments(tokens, {}, {}));
+    QVERIFY(spec.settingEnvironment(both).isEmpty());
+    QFile::remove(file);
 }
 
 // VIctory-NVIDIA's F1 choices (victory-settings.txt in its runner folder) become Darner's before its

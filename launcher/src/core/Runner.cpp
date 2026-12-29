@@ -442,7 +442,191 @@ QString RunnerSpec::renamedSettings(const QString& text, const QString& oldPrefi
     return lines.join(QLatin1Char('\n'));
 }
 
-QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values) const
+namespace {
+
+bool startsWithPath(const QStringList& path, const QStringList& prefix)
+{
+    return path.size() >= prefix.size() && path.mid(0, prefix.size()) == prefix;
+}
+
+// The key path at s[pos] ("a.\"b c\".d", a header's inside), its parts unquoted, with pos moved past it; empty when
+// it is not one.
+QStringList tomlKeyPath(const QString& s, qsizetype& pos)
+{
+    const auto skipSpace = [&] {
+        while (pos < s.size() && (s.at(pos) == QLatin1Char(' ') || s.at(pos) == QLatin1Char('\t')))
+            ++pos;
+    };
+    QStringList parts;
+    for (;;) {
+        skipSpace();
+        if (pos >= s.size())
+            return {};
+        const QChar quote = s.at(pos);
+        QString part;
+        if (quote == QLatin1Char('"') || quote == QLatin1Char('\'')) {
+            ++pos;
+            bool closed = false;
+            while (pos < s.size() && !closed) {
+                const QChar c = s.at(pos++);
+                if (c == quote)
+                    closed = true;
+                else if (quote == QLatin1Char('"') && c == QLatin1Char('\\') && pos < s.size())
+                    part += s.at(pos++);
+                else
+                    part += c;
+            }
+            if (!closed)
+                return {};
+        } else {
+            while (pos < s.size() && s.at(pos).unicode() < 128
+                   && (s.at(pos).isLetterOrNumber() || s.at(pos) == QLatin1Char('_') || s.at(pos) == QLatin1Char('-')))
+                part += s.at(pos++);
+            if (part.isEmpty())
+                return {};
+        }
+        parts << part;
+        skipSpace();
+        if (pos >= s.size() || s.at(pos) != QLatin1Char('.'))
+            return parts;
+        ++pos;
+    }
+}
+
+// How deep a line leaves the brackets and braces it opens, outside strings and comments.
+int tomlDepth(const QString& s, int depth)
+{
+    QChar quote;
+    for (qsizetype i = 0; i < s.size(); ++i) {
+        const QChar c = s.at(i);
+        if (!quote.isNull()) {
+            if (c == QLatin1Char('\\') && quote == QLatin1Char('"'))
+                ++i;
+            else if (c == quote)
+                quote = QChar();
+        } else if (c == QLatin1Char('"') || c == QLatin1Char('\'')) {
+            quote = c;
+        } else if (c == QLatin1Char('#')) {
+            break;
+        } else if (c == QLatin1Char('[') || c == QLatin1Char('{')) {
+            ++depth;
+        } else if (c == QLatin1Char(']') || c == QLatin1Char('}')) {
+            --depth;
+        }
+    }
+    return depth;
+}
+
+} // namespace
+
+std::optional<QString> RunnerSpec::withTomlValue(const QString& text, const QString& fileKey, const QString& value)
+{
+    const QStringList target = fileKey.split(QLatin1Char('.'));
+    const QStringList table = target.mid(0, target.size() - 1);
+    const bool crlf = text.contains(QLatin1String("\r\n"));
+    const QString cr = crlf ? QStringLiteral("\r") : QString();
+    QStringList lines = text.split(QLatin1Char('\n'));
+    const auto bare = [&lines](qsizetype i) {
+        QString line = lines.at(i);
+        if (line.endsWith(QLatin1Char('\r')))
+            line.chop(1);
+        return line;
+    };
+    // every table header in turn, the root first; last: its header or its last line holding a key and value
+    struct Section {
+        QStringList path;
+        bool array = false;
+        qsizetype last = -1;
+    };
+    QList<Section> sections{Section{}};
+    qsizetype tableSection = -1;  // the target's [table]
+    qsizetype dottedSection = -1; // a section whose dotted keys define the target's table
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString line = bare(i);
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
+            continue;
+        if (trimmed.startsWith(QLatin1Char('['))) {
+            const bool array = trimmed.startsWith(QLatin1String("[["));
+            qsizetype pos = line.indexOf(QLatin1Char('[')) + (array ? 2 : 1);
+            const QStringList path = tomlKeyPath(line, pos);
+            // an array of tables over the key, or a table at the key itself: a layout this does not edit
+            if ((array && startsWithPath(target, path)) || (!array && startsWithPath(path, target)))
+                return std::nullopt;
+            sections << Section{path, array, i};
+            if (!array && path == table && tableSection < 0)
+                tableSection = sections.size() - 1;
+            continue;
+        }
+        qsizetype pos = 0;
+        const QStringList key = tomlKeyPath(line, pos);
+        if (key.isEmpty() || line.indexOf(QLatin1Char('='), pos) != pos)
+            continue;
+        const qsizetype keyEnd = pos;
+        QString rest = line.mid(pos + 1).trimmed();
+        // a value over more than one line: a multi-line string, or an array or inline table left open
+        const qsizetype first = i;
+        bool plain = !rest.startsWith(QLatin1Char('{'));
+        if (rest.startsWith(QLatin1String("\"\"\"")) || rest.startsWith(QLatin1String("'''"))) {
+            const QString delimiter = rest.left(3);
+            if (!rest.mid(3).contains(delimiter)) {
+                plain = false;
+                while (i + 1 < lines.size() && !bare(++i).contains(delimiter)) {
+                }
+            }
+        } else if (int depth = tomlDepth(rest, 0); depth > 0) {
+            plain = false;
+            while (depth > 0 && i + 1 < lines.size())
+                depth = tomlDepth(bare(++i), depth);
+        }
+        Section& section = sections.last();
+        section.last = i;
+        if (section.array)
+            continue;
+        const QStringList full = section.path + key;
+        if (full == target) {
+            if (!plain)
+                return std::nullopt;
+            qsizetype start = 0;
+            while (start < line.size() && line.at(start).isSpace())
+                ++start;
+            // the key as the file spells it ("gamma", graphics.motion_blur), its indentation kept
+            lines[first] = line.left(start) + line.mid(start, keyEnd - start).trimmed() + QStringLiteral(" = ") + value
+                           + (lines.at(first).endsWith(QLatin1Char('\r')) ? QStringLiteral("\r") : QString());
+            return lines.join(QLatin1Char('\n'));
+        }
+        if (startsWithPath(target, full))
+            return std::nullopt; // a value or an inline table holds the key's table
+        if (dottedSection < 0 && section.path.size() < table.size() && startsWithPath(full, table))
+            dottedSection = sections.size() - 1;
+    }
+    const auto insertAfter = [&](qsizetype last, const QString& entry) {
+        if (last + 1 < lines.size()) {
+            lines.insert(last + 1, entry + cr);
+        } else {
+            if (!lines[last].endsWith(QLatin1Char('\r')))
+                lines[last] += cr;
+            lines << entry;
+        }
+        return lines.join(QLatin1Char('\n'));
+    };
+    const QString key = target.last();
+    if (tableSection >= 0)
+        return insertAfter(sections.at(tableSection).last, key + QStringLiteral(" = ") + value);
+    if (dottedSection >= 0) {
+        const Section& s = sections.at(dottedSection);
+        return insertAfter(s.last, target.mid(s.path.size()).join(QLatin1Char('.')) + QStringLiteral(" = ") + value);
+    }
+    const QString eol = cr + QLatin1Char('\n');
+    QString out = text;
+    if (!out.isEmpty() && !out.endsWith(QLatin1Char('\n')))
+        out += eol;
+    if (!out.trimmed().isEmpty())
+        out += eol;
+    return out + QLatin1Char('[') + table.join(QLatin1Char('.')) + QLatin1Char(']') + eol + key + QStringLiteral(" = ") + value + eol;
+}
+
+QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values, const QVariantMap& overrides) const
 {
     for (const SettingsCarry& carry : carrySettings) {
         const QString to = QDir(homeDir()).filePath(carry.toFile);
@@ -457,6 +641,47 @@ QString RunnerSpec::writeConfig(const QList<QPair<QString, QString>>& values) co
         QSaveFile out(to);
         if (!out.open(QIODevice::WriteOnly) || out.write(text.toUtf8()) < 0 || !out.commit())
             return QStringLiteral("XSEmu Launcher could not write %1: %2").arg(QDir::toNativeSeparators(to), out.errorString());
+    }
+    // each file once, with every chosen key set in it; a setting at its default leaves the file alone
+    QList<QPair<QString, QList<QPair<QString, QString>>>> files;
+    for (const Setting& s : settings) {
+        const QString value = settingValue(s, overrides);
+        if (s.file.isEmpty() || s.fileKey.isEmpty() || value.isEmpty())
+            continue;
+        const QString file = QDir::cleanPath(QDir::fromNativeSeparators(expand(adoptedValue(s.file), values)));
+        auto it = std::find_if(files.begin(), files.end(), [&file](const auto& f) { return f.first == file; });
+        if (it == files.end())
+            it = files.insert(files.end(), qMakePair(file, QList<QPair<QString, QString>>{}));
+        it->second << qMakePair(s.fileKey, value);
+    }
+    for (const auto& [file, keys] : files) {
+        static const QByteArray bom("\xEF\xBB\xBF");
+        QString before;
+        bool marked = false; // QString::fromUtf8 drops a byte order mark, which the file keeps
+        const bool exists = QFileInfo::exists(file);
+        if (exists) {
+            QFile in(file);
+            if (!in.open(QIODevice::ReadOnly))
+                return QStringLiteral("XSEmu Launcher could not read %1: %2").arg(QDir::toNativeSeparators(file), in.errorString());
+            const QByteArray bytes = in.readAll();
+            marked = bytes.startsWith(bom);
+            before = QString::fromUtf8(marked ? bytes.mid(bom.size()) : bytes);
+        }
+        QString text = before;
+        for (const auto& [key, value] : keys) {
+            if (const std::optional<QString> edited = withTomlValue(text, key, value))
+                text = *edited;
+            else
+                qWarning("runner settings: %s is left as it is in %s, which holds it in a form the launcher does not edit "
+                         "(an inline table, a value over several lines, or an array of tables)",
+                         qUtf8Printable(key), qUtf8Printable(QDir::toNativeSeparators(file)));
+        }
+        if (exists && text == before)
+            continue;
+        QDir().mkpath(QFileInfo(file).absolutePath());
+        QSaveFile out(file);
+        if (!out.open(QIODevice::WriteOnly) || out.write((marked ? bom : QByteArray()) + text.toUtf8()) < 0 || !out.commit())
+            return QStringLiteral("XSEmu Launcher could not write %1: %2").arg(QDir::toNativeSeparators(file), out.errorString());
     }
     if (configFile.isEmpty())
         return {};
