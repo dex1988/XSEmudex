@@ -103,6 +103,7 @@ private slots:
     void vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
@@ -122,6 +123,7 @@ private slots:
     void sandbarSettingsReachItsRuns();
     void sandbarChoicesStayClearOfF1AndTheWindow();
     void darnerSettingsReachItsRuns();
+    void darnerRowsFollowItsOwnLaunchers();
     void sandbarUploadHeapDetection();
     void sandbarRecommendation();
     void sandbarInstallsFromItsZip();
@@ -920,6 +922,138 @@ void TestRunners::jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     }
     for (const RunnerSpec::Setting& s : j->settings)
         QVERIFY2(s.variable != QLatin1String("JAXE_OWNED_ADDONS"), qPrintable(s.key));
+}
+
+// The rows jaxe's own launcher offers on its settings pages reach the run with its variables: its lens effects' Custom
+// rows, its Texture filtering levels, its Frame warp page (whose edge fill and overscan default to what the Frame warp
+// switch sets), its Shader optimizer, its upload choices, Older graphics cards, its AMD crash fix Off, Debug mode and the
+// radio on the mouse wheel. Each is off or unset by default, so a run with nothing chosen is the one above.
+void TestRunners::jaxeOffersItsLaunchersOwnRows()
+{
+    const RunnerSpec* j = Runners::find(QStringLiteral("jaxe"));
+    QVERIFY(j);
+    const auto tokens = j->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QStringList newOptions{QStringLiteral("crashFixOff"),    QStringLiteral("directObjects"),  QStringLiteral("directPieces"),
+                                 QStringLiteral("frameWarpWithFg"), QStringLiteral("noRadioScroll"), QStringLiteral("softBloom"),
+                                 QStringLiteral("preciseGlare"),    QStringLiteral("preciseBloom"),  QStringLiteral("steadyExposure"),
+                                 QStringLiteral("upscalerAutoExposure"), QStringLiteral("debugMode")};
+    for (const QString& key : newOptions) {
+        const auto it = std::find_if(j->options.cbegin(), j->options.cend(), [&key](const RunnerSpec::Option& o) { return o.key == key; });
+        QVERIFY2(it != j->options.cend(), qPrintable(key));
+        QVERIFY2(!it->on, qPrintable(key));
+    }
+    const QStringList newSettings{QStringLiteral("textureFiltering"),  QStringLiteral("starburstStrength"),  QStringLiteral("lensGhostStrength"),
+                                  QStringLiteral("frameWarpEdge"),     QStringLiteral("frameWarpOverscan"),  QStringLiteral("frameWarpStrength"),
+                                  QStringLiteral("frameWarpMaxTurn"),  QStringLiteral("frameWarpFov"),       QStringLiteral("frameWarpSmoothing"),
+                                  QStringLiteral("frameWarpStickSpeed"), QStringLiteral("shaderOptimizer"),  QStringLiteral("gpuUploads"),
+                                  QStringLiteral("uploadHeadroom"),    QStringLiteral("olderGraphicsCards")};
+    for (const QString& key : newSettings) {
+        const auto it = std::find_if(j->settings.cbegin(), j->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != j->settings.cend(), qPrintable(key));
+        QVERIFY2(!it->values.isEmpty() && it->values.first().isEmpty(), qPrintable(key));
+        QVERIFY2(it->category != SettingCategory::Other || key == QLatin1String("olderGraphicsCards"), qPrintable(key));
+    }
+
+    const QProcessEnvironment defaults = j->processEnvironment(tokens, {}, false);
+    for (const char* name : {"JAXE_STARBURST", "JAXE_LENS_GHOSTS", "JAXE_SOFT_BLOOM", "JAXE_GLARE_PRECISION", "JAXE_BLOOM_PRECISION",
+                             "JAXE_EXPOSURE_WAIT", "JAXE_UPSCALER_AUTO_EXPOSURE", "JAXE_ANISOTROPY", "JAXE_FRAME_WARP", "JAXE_FRAME_WARP_EDGE",
+                             "JAXE_FRAME_WARP_OVERSCAN", "JAXE_FRAME_WARP_STRENGTH", "JAXE_FRAME_WARP_WITH_FG", "JAXE_PROBE_OPT",
+                             "JAXE_OBJECT_DIRECT", "JAXE_PIECES_DIRECT", "JAXE_UPLOAD_RESERVE_MB", "JAXE_GPU_UPLOAD", "JAXE_LEGACY_GPU",
+                             "JAXE_RADIO_SCROLL", "JAXE_LOG", "JAXE_STACKS", "JAXE_PERF_LOG", "JAXE_CARD_TIMES", "JAXE_HEAP_FIRST_LANE"})
+        QVERIFY2(!defaults.contains(QString::fromLatin1(name)), name);
+    QCOMPARE(defaults.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("1"));
+
+    // Frame warp alone is its launcher's defaults; the Warp rows change them
+    const QProcessEnvironment warp = j->processEnvironment(tokens, {{QStringLiteral("frameWarp"), true}}, false);
+    QCOMPARE(warp.value(QStringLiteral("JAXE_FRAME_WARP_EDGE")), QStringLiteral("inpaint"));
+    QCOMPARE(warp.value(QStringLiteral("JAXE_FRAME_WARP_OVERSCAN")), QStringLiteral("4"));
+    const QProcessEnvironment tuned = j->processEnvironment(tokens, {{QStringLiteral("frameWarp"), true}, {QStringLiteral("frameWarpWithFg"), true}}, false,
+                                                            {{QStringLiteral("frameWarpEdge"), QStringLiteral("black")},
+                                                             {QStringLiteral("frameWarpOverscan"), QStringLiteral("0")},
+                                                             {QStringLiteral("frameWarpStrength"), QStringLiteral("75")},
+                                                             {QStringLiteral("frameWarpMaxTurn"), QStringLiteral("10")},
+                                                             {QStringLiteral("frameWarpFov"), QStringLiteral("60")},
+                                                             {QStringLiteral("frameWarpSmoothing"), QStringLiteral("0")},
+                                                             {QStringLiteral("frameWarpStickSpeed"), QStringLiteral("0")}});
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP")), QStringLiteral("1"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_WITH_FG")), QStringLiteral("1"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_EDGE")), QStringLiteral("black"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_OVERSCAN")), QStringLiteral("0"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_STRENGTH")), QStringLiteral("75"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_MAX_DEG")), QStringLiteral("10"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_FOV")), QStringLiteral("60"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_SMOOTH")), QStringLiteral("0"));
+    QCOMPARE(tuned.value(QStringLiteral("JAXE_FRAME_WARP_PAD_DPS")), QStringLiteral("0"));
+
+    // Soft lens effects sets all three; a strength picked here takes over from its value
+    const QProcessEnvironment lens = j->processEnvironment(tokens, {{QStringLiteral("softLensEffects"), true}}, false,
+                                                           {{QStringLiteral("starburstStrength"), QStringLiteral("25")}});
+    QCOMPARE(lens.value(QStringLiteral("JAXE_STARBURST")), QStringLiteral("25"));
+    QCOMPARE(lens.value(QStringLiteral("JAXE_LENS_GHOSTS")), QStringLiteral("50"));
+    QCOMPARE(lens.value(QStringLiteral("JAXE_SOFT_BLOOM")), QStringLiteral("1"));
+    const QProcessEnvironment custom = j->processEnvironment(tokens,
+                                                             {{QStringLiteral("softBloom"), true}, {QStringLiteral("preciseGlare"), true},
+                                                              {QStringLiteral("preciseBloom"), true}, {QStringLiteral("steadyExposure"), true},
+                                                              {QStringLiteral("upscalerAutoExposure"), true}},
+                                                             false, {{QStringLiteral("lensGhostStrength"), QStringLiteral("0")}});
+    QVERIFY(!custom.contains(QStringLiteral("JAXE_STARBURST")));
+    QCOMPARE(custom.value(QStringLiteral("JAXE_LENS_GHOSTS")), QStringLiteral("0"));
+    for (const char* name : {"JAXE_SOFT_BLOOM", "JAXE_GLARE_PRECISION", "JAXE_BLOOM_PRECISION", "JAXE_EXPOSURE_WAIT", "JAXE_UPSCALER_AUTO_EXPOSURE"})
+        QVERIFY2(custom.value(QString::fromLatin1(name)) == QLatin1String("1"), name);
+
+    // its 16x (all textures) is the switch; a level picked here counts over the switch's
+    const QProcessEnvironment filtered = j->processEnvironment(tokens, {}, false, {{QStringLiteral("textureFiltering"), QStringLiteral("8")}});
+    QCOMPARE(filtered.value(QStringLiteral("JAXE_ANISOTROPY")), QStringLiteral("8"));
+    QVERIFY(!filtered.contains(QStringLiteral("JAXE_ANISOTROPY_ALL")));
+    const QProcessEnvironment both = j->processEnvironment(tokens, {{QStringLiteral("anisotropy"), true}}, false, {{QStringLiteral("textureFiltering"), QStringLiteral("4")}});
+    QCOMPARE(both.value(QStringLiteral("JAXE_ANISOTROPY")), QStringLiteral("4"));
+    QCOMPARE(both.value(QStringLiteral("JAXE_ANISOTROPY_ALL")), QStringLiteral("1"));
+
+    // its AMD crash fix Off wins over On, and takes the RX 6000 guard the environment sets with it
+    const QProcessEnvironment noFix = j->processEnvironment(tokens, {{QStringLiteral("crashFixAll"), true}, {QStringLiteral("crashFixOff"), true}}, false);
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_HEAP_FIRST_LANE")), QStringLiteral("0"));
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_RX6000_LIVE_LANES")), QStringLiteral("0"));
+    QCOMPARE(noFix.value(QStringLiteral("JAXE_RX6000_QUAD_EDGES")), QStringLiteral("0"));
+
+    const QProcessEnvironment rest = j->processEnvironment(tokens,
+                                                           {{QStringLiteral("directObjects"), true}, {QStringLiteral("directPieces"), true},
+                                                            {QStringLiteral("noRadioScroll"), true}, {QStringLiteral("debugMode"), true}},
+                                                           false,
+                                                           {{QStringLiteral("shaderOptimizer"), QStringLiteral("base")},
+                                                            {QStringLiteral("gpuUploads"), QStringLiteral("0")},
+                                                            {QStringLiteral("uploadHeadroom"), QStringLiteral("1024")},
+                                                            {QStringLiteral("olderGraphicsCards"), QStringLiteral("experimental")}});
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PROBE_OPT")), QStringLiteral("base"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_FEED_DIRECT")), QStringLiteral("0"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_UPLOAD_RESERVE_MB")), QStringLiteral("1024"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_LEGACY_GPU")), QStringLiteral("experimental"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_OBJECT_DIRECT")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PIECES_DIRECT")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_RADIO_SCROLL")), QStringLiteral("0"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_LOG")), QStringLiteral("info,jaxe_gpu=debug,jaxe_hle=debug,jaxe=debug"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_D3D12_DRED")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_CARD_TIMES")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_PERF_LOG")), QStringLiteral("1"));
+    QCOMPARE(rest.value(QStringLiteral("JAXE_STACKS")), QStringLiteral("120,600,1800"));
+
+    // Stream budget's Game's own asks for more than either console's pool, which jaxe.exe then keeps whole
+    const QStringList start{QStringLiteral("run"), QDir::toNativeSeparators(QStringLiteral("/g/Game.exe")), QStringLiteral("--execute"),
+                            QStringLiteral("--console"), QStringLiteral("series-x")};
+    QCOMPARE(j->runArguments(tokens, {{QStringLiteral("skipIntro"), false}}, {{QStringLiteral("streamBudget"), QStringLiteral("8192")}}),
+             (start + QStringList{QStringLiteral("--stream-budget"), QStringLiteral("8192")}));
+    const auto budget = std::find_if(j->settings.cbegin(), j->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("streamBudget"); });
+    QVERIFY(budget != j->settings.cend());
+    QCOMPARE(budget->labels.at(budget->values.indexOf(QStringLiteral("8192"))), QStringLiteral("Game's own"));
+    QVERIFY(budget->values.contains(QStringLiteral("1600")));
+
+    // Button icons: Default leaves F10's saved pick alone; Auto asks for jaxe.exe's own default over it
+    const auto icons = std::find_if(j->settings.cbegin(), j->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("buttonIcons"); });
+    QVERIFY(icons != j->settings.cend());
+    QCOMPARE(icons->values.first(), QString());
+    QCOMPARE(icons->labels.first(), QStringLiteral("Default (F10's)"));
+    QVERIFY(!defaults.contains(QStringLiteral("JAXE_PROMPTS")));
+    QCOMPARE(j->processEnvironment(tokens, {}, false, {{QStringLiteral("buttonIcons"), QStringLiteral("auto")}}).value(QStringLiteral("JAXE_PROMPTS")),
+             QStringLiteral("auto"));
 }
 
 // larp-more-better starts the way its package's larp-launcher.exe --play does: larp.exe run with --config naming
@@ -2307,13 +2441,67 @@ void TestRunners::sandbarChoicesStayClearOfF1AndTheWindow()
 // the F1 menu rules, and the command line stays the same.
 void TestRunners::darnerSettingsReachItsRuns()
 {
-    const QList<QPair<QString, QString>> switches = {{QStringLiteral("fullscreen"), QStringLiteral("DARNER_DISPLAY_MODE=borderless")},
-                                                     {QStringLiteral("hideFpsLine"), QStringLiteral("DARNER_FPS_LINE=0")},
-                                                     {QStringLiteral("reflections"), QStringLiteral("DARNER_AMBIENT_SPECULAR=1")},
-                                                     {QStringLiteral("mouseKeyboard"), QStringLiteral("DARNER_MNK=1")},
-                                                     {QStringLiteral("freeCursor"), QStringLiteral("DARNER_MOUSE_CAPTURE=0")},
-                                                     {QStringLiteral("englishKeys"), QStringLiteral("DARNER_IME_ENGLISH=1")},
-                                                     {QStringLiteral("vehicleCenter"), QStringLiteral("DARNER_VEHICLE_AUTO_CENTER=1")}};
+    const QList<QPair<QString, QString>> switches = {
+        {QStringLiteral("hideFpsLine"), QStringLiteral("DARNER_FPS_LINE=0")},
+        {QStringLiteral("reflections"), QStringLiteral("DARNER_AMBIENT_SPECULAR=1")},
+        {QStringLiteral("mouseKeyboard"), QStringLiteral("DARNER_MNK=1")},
+        {QStringLiteral("freeCursor"), QStringLiteral("DARNER_MOUSE_CAPTURE=0")},
+        {QStringLiteral("englishKeys"), QStringLiteral("DARNER_IME_ENGLISH=1")},
+        {QStringLiteral("stretch"), QStringLiteral("DARNER_STRETCH=1")},
+        {QStringLiteral("noTearing"), QStringLiteral("DARNER_TEARING=0")},
+        {QStringLiteral("hdr"), QStringLiteral("DARNER_HDR=1")},
+        {QStringLiteral("noCutsceneBars"), QStringLiteral("DARNER_CUTSCENE_BARS=0")},
+        {QStringLiteral("noPauseBars"), QStringLiteral("DARNER_PAUSE_BARS=0")},
+        {QStringLiteral("fpsAdvisor"), QStringLiteral("DARNER_ADVISOR=1")},
+        {QStringLiteral("gpuTemp"), QStringLiteral("DARNER_PANEL_GPU_TEMP=1")},
+        {QStringLiteral("hideStatsFps"), QStringLiteral("DARNER_PANEL_FPS=0")},
+        {QStringLiteral("hideStatsGame"), QStringLiteral("DARNER_PANEL_GAME=0")},
+        {QStringLiteral("hideStatsPicture"), QStringLiteral("DARNER_PANEL_PICTURE=0")},
+        {QStringLiteral("hideStatsGpu"), QStringLiteral("DARNER_PANEL_GPU=0")},
+        {QStringLiteral("hideStatsMemory"), QStringLiteral("DARNER_PANEL_MEMORY=0")},
+        {QStringLiteral("hideStatsCpu"), QStringLiteral("DARNER_PANEL_CPU=0")},
+        {QStringLiteral("hideStatsSpecs"), QStringLiteral("DARNER_PANEL_SPECS=0")},
+        {QStringLiteral("hideStatsGraphs"), QStringLiteral("DARNER_PANEL_GRAPHS=0")},
+        {QStringLiteral("noFrameDetail"), QStringLiteral("DARNER_PANEL_SMALL_DETAIL=0")},
+        {QStringLiteral("showVignette"), QStringLiteral("DARNER_NO_VIGNETTE=0")},
+        {QStringLiteral("showAimVignette"), QStringLiteral("DARNER_NO_AIM_VIGNETTE=0")},
+        {QStringLiteral("showScreenEdges"), QStringLiteral("DARNER_NO_SCREEN_GRADIENT=0")},
+        {QStringLiteral("showScreenOverlay"), QStringLiteral("DARNER_NO_SCREEN_OVERLAY=0")},
+        {QStringLiteral("showLensFlare"), QStringLiteral("DARNER_NO_LENS_FLARE=0")},
+        {QStringLiteral("showDepthOfField"), QStringLiteral("DARNER_NO_DOF=0")},
+        {QStringLiteral("noHeatHaze"), QStringLiteral("DARNER_NO_HEAT_HAZE=1")},
+        {QStringLiteral("rayReconstruction"), QStringLiteral("DARNER_RR=1")},
+        {QStringLiteral("noWaterLight"), QStringLiteral("DARNER_WATER_LIGHT=0")},
+        {QStringLiteral("noDistantRtShadows"), QStringLiteral("DARNER_DISTANT_RT_SHADOWS=0")},
+        {QStringLiteral("foliageSpeckFix"), QStringLiteral("DARNER_AMBIENT_CHROMA_SCRUB=1")},
+        {QStringLiteral("neutralProbe"), QStringLiteral("DARNER_PROBE_NEUTRAL=0.3")},
+        {QStringLiteral("noRebar"), QStringLiteral("DARNER_GPU_UPLOAD=0")},
+        {QStringLiteral("reverseRebar"), QStringLiteral("DARNER_RRB=1")},
+        {QStringLiteral("nvapiCvv"), QStringLiteral("DARNER_CVV=1")},
+        {QStringLiteral("keepCopyBacks"), QStringLiteral("DARNER_WC_NO_BACK=0")},
+        {QStringLiteral("textureWait"), QStringLiteral("DARNER_TEXTURE_NO_WAIT=0")},
+        {QStringLiteral("keepIdlePipelines"), QStringLiteral("DARNER_PIPELINE_RELEASE=0")},
+        {QStringLiteral("audioInRam"), QStringLiteral("DARNER_AUDIO_HEAP_LOCK=1")},
+        {QStringLiteral("renderBoost"), QStringLiteral("DARNER_RECORD_SIDE=1")},
+        {QStringLiteral("movieGate"), QStringLiteral("DARNER_MOVIE_GATE=1")},
+        {QStringLiteral("cutsceneGate"), QStringLiteral("DARNER_CUTSCENE_GATE=1")},
+        {QStringLiteral("firstPerson"), QStringLiteral("DARNER_FIRST_PERSON=1")},
+        {QStringLiteral("skipStart"), QStringLiteral("DARNER_SKIP_START=1")},
+        {QStringLiteral("noAchievements"), QStringLiteral("DARNER_ACHIEVEMENTS=0")},
+        {QStringLiteral("plainPauseMenu"), QStringLiteral("DARNER_PAUSE_ENTRIES=0")},
+        {QStringLiteral("invertMouse"), QStringLiteral("DARNER_MOUSE_INVERT_Y=1")},
+        {QStringLiteral("invertWheel"), QStringLiteral("DARNER_WHEEL_SCROLL_INVERT=1")},
+        {QStringLiteral("mouseAcceleration"), QStringLiteral("DARNER_MOUSE_LINEAR_LOOK=0")},
+        {QStringLiteral("mouseOnStick"), QStringLiteral("DARNER_NATIVE_MOUSE=0")},
+        {QStringLiteral("noMenuMouse"), QStringLiteral("DARNER_MENU_MOUSE=0")},
+        {QStringLiteral("invertMapDrag"), QStringLiteral("DARNER_MAP_DRAG_INVERT=1")},
+        {QStringLiteral("holdRadioWheel"), QStringLiteral("DARNER_WHEEL_HOLD=1")},
+        {QStringLiteral("bindingsOnly"), QStringLiteral("DARNER_BINDINGS_ONLY=1")},
+        {QStringLiteral("noGameKeyboard"), QStringLiteral("DARNER_GAME_KEYBOARD=0")},
+        {QStringLiteral("noOtherPads"), QStringLiteral("DARNER_GENERIC_PADS=0")},
+        {QStringLiteral("noStadiaPad"), QStringLiteral("DARNER_HID_PADS=0")},
+        {QStringLiteral("letScreenSleep"), QStringLiteral("DARNER_KEEP_AWAKE=0")},
+        {QStringLiteral("noStartAdvice"), QStringLiteral("DARNER_NO_ADVISOR=1")}};
     const QList<std::tuple<QString, QString, QString>> settings = {
         {QStringLiteral("frameRate"), QStringLiteral("60"), QStringLiteral("DARNER_FRAME_RATE=60")},
         {QStringLiteral("textureQuality"), QStringLiteral("half"), QStringLiteral("DARNER_TEXTURE_QUALITY=half")},
@@ -2323,7 +2511,61 @@ void TestRunners::darnerSettingsReachItsRuns()
         {QStringLiteral("ambient"), QStringLiteral("0"), QStringLiteral("DARNER_AMBIENT=0")},
         {QStringLiteral("fog"), QStringLiteral("1.5"), QStringLiteral("DARNER_AMBIENT_AIR=1.5")},
         {QStringLiteral("shadowLift"), QStringLiteral("0.15"), QStringLiteral("DARNER_SHADOW_LIFT=0.15")},
-        {QStringLiteral("controls"), QStringLiteral("dualsense"), QStringLiteral("DARNER_CONTROLS=dualsense")}};
+        {QStringLiteral("controls"), QStringLiteral("dualsense"), QStringLiteral("DARNER_CONTROLS=dualsense")},
+        {QStringLiteral("resolution"), QStringLiteral("5120x1440"), QStringLiteral("DARNER_RESOLUTION=5120x1440")},
+        {QStringLiteral("upscaler"), QStringLiteral("off"), QStringLiteral("DARNER_UPSCALER=off")},
+        {QStringLiteral("upscalerMode"), QStringLiteral("ultra performance"), QStringLiteral("DARNER_UPSCALER_SCALE=ultra performance")},
+        {QStringLiteral("rayTracing"), QStringLiteral("off"), QStringLiteral("DARNER_MENU_RT=off")},
+        {QStringLiteral("rrPreset"), QStringLiteral("E"), QStringLiteral("DARNER_RR_PRESET=E")},
+        {QStringLiteral("supersampling"), QStringLiteral("2"), QStringLiteral("DARNER_SUPERSAMPLING=2")},
+        {QStringLiteral("aspectRatio"), QStringLiteral("4:3"), QStringLiteral("DARNER_ASPECT=4:3")},
+        {QStringLiteral("sharpener"), QStringLiteral("rcas"), QStringLiteral("DARNER_SHARPENER=rcas")},
+        {QStringLiteral("mipBias"), QStringLiteral("0.5"), QStringLiteral("DARNER_MIP_BIAS=0.5")},
+        {QStringLiteral("anisotropic"), QStringLiteral("16"), QStringLiteral("DARNER_ANISO=16")},
+        {QStringLiteral("exposure"), QStringLiteral("1"), QStringLiteral("DARNER_EXPOSURE=1")},
+        {QStringLiteral("darkening"), QStringLiteral("100"), QStringLiteral("DARNER_DARKENING_STRENGTH=100")},
+        {QStringLiteral("mirrorLight"), QStringLiteral("0"), QStringLiteral("DARNER_MIRROR_AMBIENT=0")},
+        {QStringLiteral("drawDistance"), QStringLiteral("150%"), QStringLiteral("DARNER_DRAW_DISTANCE=150%")},
+        {QStringLiteral("frameGeneration"), QStringLiteral("6x"), QStringLiteral("DARNER_FRAME_GENERATION=6x")},
+        {QStringLiteral("frameGenerator"), QStringLiteral("mvfg"), QStringLiteral("DARNER_FRAME_GENERATOR=mvfg")},
+        {QStringLiteral("fgPacing"), QStringLiteral("streamline"), QStringLiteral("DARNER_FG_BACKEND=streamline")},
+        {QStringLiteral("reflex"), QStringLiteral("off"), QStringLiteral("DARNER_REFLEX=off")},
+        {QStringLiteral("framePacing"), QStringLiteral("4"), QStringLiteral("DARNER_PACE=4")},
+        {QStringLiteral("ramTrim"), QStringLiteral("off"), QStringLiteral("DARNER_RAM_TRIM=off")},
+        {QStringLiteral("compileThreads"), QStringLiteral("max"), QStringLiteral("DARNER_PRELOAD_THREADS=max")},
+        {QStringLiteral("idleSaver"), QStringLiteral("300"), QStringLiteral("DARNER_PAUSE_IDLE_SECS=300")},
+        {QStringLiteral("perfOverlay"), QStringLiteral("medium"), QStringLiteral("DARNER_PERF_OVERLAY=medium")},
+        {QStringLiteral("panelCorner"), QStringLiteral("bottom-right"), QStringLiteral("DARNER_PANEL_CORNER=bottom-right")},
+        {QStringLiteral("panelSize"), QStringLiteral("150"), QStringLiteral("DARNER_PANEL_SCALE=150")},
+        {QStringLiteral("panelBackground"), QStringLiteral("100"), QStringLiteral("DARNER_PANEL_OPACITY=100")},
+        {QStringLiteral("statsSeeThrough"), QStringLiteral("100"), QStringLiteral("DARNER_PANEL_SEE=100")},
+        {QStringLiteral("hdrPaperWhite"), QStringLiteral("500"), QStringLiteral("DARNER_HDR_PAPER_WHITE=500")},
+        {QStringLiteral("hdrPeak"), QStringLiteral("4000"), QStringLiteral("DARNER_HDR_MAX_NITS=4000")},
+        {QStringLiteral("hudPlacement"), QStringLiteral("screen edges"), QStringLiteral("DARNER_HUD_PLACEMENT=screen edges")},
+        {QStringLiteral("hudScale"), QStringLiteral("150%"), QStringLiteral("DARNER_HUD_SCALE=150%")},
+        {QStringLiteral("skipMovies"), QStringLiteral("all"), QStringLiteral("DARNER_SKIP_BINK=all")},
+        {QStringLiteral("weather"), QStringLiteral("classic"), QStringLiteral("DARNER_WEATHER=classic")},
+        {QStringLiteral("crowdDensity"), QStringLiteral("150%"), QStringLiteral("DARNER_CROWD_DENSITY=150%")},
+        {QStringLiteral("trafficDensity"), QStringLiteral("150%"), QStringLiteral("DARNER_TRAFFIC_DENSITY=150%")},
+        {QStringLiteral("prompts"), QStringLiteral("keys"), QStringLiteral("DARNER_PROMPTS=keys")},
+        {QStringLiteral("mouseSensitivity"), QStringLiteral("3"), QStringLiteral("DARNER_MOUSE_SENS=3")},
+        {QStringLiteral("aimSensitivity"), QStringLiteral("1.5"), QStringLiteral("DARNER_ADS_SENS=1.5")},
+        {QStringLiteral("vehicleCamera"), QStringLiteral("0"), QStringLiteral("DARNER_VEHICLE_AUTO_CENTER=0")},
+        {QStringLiteral("keyboardDriving"), QStringLiteral("0"), QStringLiteral("DARNER_KEYBOARD_DRIVING=0")},
+        {QStringLiteral("unarmedClick"), QStringLiteral("1"), QStringLiteral("DARNER_LMB_MELEE=1")},
+        {QStringLiteral("radialSensitivity"), QStringLiteral("0.024"), QStringLiteral("DARNER_WHEEL_SENS=0.024")},
+        {QStringLiteral("mapDragSensitivity"), QStringLiteral("10"), QStringLiteral("DARNER_MAP_DRAG_SENS=10")},
+        {QStringLiteral("mapKeySpeed"), QStringLiteral("1"), QStringLiteral("DARNER_KEY_STICK_MENU=1")},
+        {QStringLiteral("playstationPads"), QStringLiteral("0"), QStringLiteral("DARNER_DUALSENSE=0")},
+        {QStringLiteral("adaptiveTriggers"), QStringLiteral("0"), QStringLiteral("DARNER_DS_TRIGGERS=0")},
+        {QStringLiteral("triggerStrength"), QStringLiteral("off"), QStringLiteral("DARNER_DS_TRIGGER_STRENGTH=off")},
+        {QStringLiteral("l2Strength"), QStringLiteral("off"), QStringLiteral("DARNER_DS_TRIGGER_STRENGTH_LEFT=off")},
+        {QStringLiteral("r2Strength"), QStringLiteral("off"), QStringLiteral("DARNER_DS_TRIGGER_STRENGTH_RIGHT=off")},
+        {QStringLiteral("lightBar"), QStringLiteral("white"), QStringLiteral("DARNER_DS_LIGHTBAR=white")},
+        {QStringLiteral("dsHaptics"), QStringLiteral("0"), QStringLiteral("DARNER_DS_HAPTICS=0")},
+        {QStringLiteral("hapticsGain"), QStringLiteral("14"), QStringLiteral("DARNER_HAPTICS_GAIN_DB=14")},
+        {QStringLiteral("worldSpeakers"), QStringLiteral("4"), QStringLiteral("DARNER_DSP_GAIN=4")},
+        {QStringLiteral("language"), QStringLiteral("zh-TW"), QStringLiteral("DARNER_LANGUAGE=zh-TW")}};
 
     const RunnerSpec* r = Runners::find(QStringLiteral("darner"));
     QVERIFY(r);
@@ -2348,11 +2590,16 @@ void TestRunners::darnerSettingsReachItsRuns()
         QCOMPARE(variables({{key, true}}, {}), QStringList{nameValue});
         QCOMPARE(r->runArguments(tokens, {{key, true}}, {}), base);
     }
-    QCOMPARE(r->settings.size(), settings.size());
+    // every choice but the stream budget, which is an option of its run subcommand, is a variable
+    QCOMPARE(r->settings.size(), settings.size() + 1);
     for (const RunnerSpec::Setting& setting : r->settings) {
         QCOMPARE(setting.values.first(), QString());
         QCOMPARE(setting.labels.size(), setting.values.size());
-        QVERIFY(!setting.description.isEmpty() && setting.variable.startsWith(QLatin1String("DARNER_")) && setting.arguments.isEmpty());
+        QVERIFY2(!setting.description.isEmpty() && setting.runnerArguments.isEmpty(), qPrintable(setting.key));
+        if (setting.key == QLatin1String("streamBudget"))
+            QVERIFY(setting.variable.isEmpty() && setting.arguments == (QStringList{QStringLiteral("--stream-budget"), QStringLiteral("{value}")}));
+        else
+            QVERIFY2(setting.variable.startsWith(QLatin1String("DARNER_")) && setting.arguments.isEmpty(), qPrintable(setting.key));
     }
     for (const auto& [key, value, nameValue] : settings) {
         QCOMPARE(variables({}, {{key, value}}), QStringList{nameValue});
@@ -2360,6 +2607,154 @@ void TestRunners::darnerSettingsReachItsRuns()
     }
     // a value the runner does not declare is ignored
     QVERIFY(variables({}, {{QStringLiteral("vram"), QStringLiteral("999999")}}).isEmpty());
+}
+
+// Darner's rows at v2026.12.24.04 as its own launchers and F1 menu have them: the stream budget is its run
+// subcommand's option, the vehicle camera takes Darner's three ways (its keyboard launcher's Off among them),
+// the screen effects F1 leaves out are kept by DARNER_NO_...=0, the docked window keeps borderless off even
+// when the launcher's own environment asks for it, and nothing that needs a file the entry does not fetch,
+// claims an add-on or moves its folders or its start is offered.
+void TestRunners::darnerRowsFollowItsOwnLaunchers()
+{
+    const RunnerSpec* r = Runners::find(QStringLiteral("darner"));
+    QVERIFY(r);
+    const auto tokens = r->tokens(QStringLiteral("C:/g"), QStringLiteral("C:/g/game_scarlett_master.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QStringList base = r->runArguments(tokens, {}, {});
+    const auto setting = [r](const QString& key) -> const RunnerSpec::Setting* {
+        const auto it = std::find_if(r->settings.begin(), r->settings.end(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        return it == r->settings.end() ? nullptr : &*it;
+    };
+
+    // --stream-budget after the start's own arguments, and nothing at its default
+    QVERIFY(setting(QStringLiteral("streamBudget")));
+    const QVariantMap budget{{QStringLiteral("streamBudget"), QStringLiteral("3000")}};
+    const QStringList withBudget = base + QStringList{QStringLiteral("--stream-budget"), QStringLiteral("3000")};
+    QCOMPARE(r->runArguments(tokens, {}, budget), withBudget);
+    const QVariantMap noBudget{{QStringLiteral("streamBudget"), QString()}};
+    QCOMPARE(r->runArguments(tokens, {}, noBudget), base);
+
+    // what its F1 menu or settings.ini saved is what Default leaves in place; Darner's own default is a choice of its own
+    // that the variable forces over it, second after Default
+    const QList<QPair<QString, QString>> ownDefaults = {
+        {QStringLiteral("textureQuality"), QStringLiteral("full")},
+        {QStringLiteral("sharpening"), QStringLiteral("off")},
+        {QStringLiteral("ambient"), QStringLiteral("0.8")},
+        {QStringLiteral("fog"), QStringLiteral("1")},
+        {QStringLiteral("shadowLift"), QStringLiteral("0")},
+        {QStringLiteral("controls"), QStringLiteral("auto")},
+        {QStringLiteral("rrPreset"), QStringLiteral("0")},
+        {QStringLiteral("supersampling"), QStringLiteral("off")},
+        {QStringLiteral("aspectRatio"), QStringLiteral("16:9")},
+        {QStringLiteral("sharpener"), QStringLiteral("nis")},
+        {QStringLiteral("mipBias"), QStringLiteral("off")},
+        {QStringLiteral("anisotropic"), QStringLiteral("0")},
+        {QStringLiteral("exposure"), QStringLiteral("0")},
+        {QStringLiteral("darkening"), QStringLiteral("custom")},
+        {QStringLiteral("mirrorLight"), QStringLiteral("1")},
+        {QStringLiteral("drawDistance"), QStringLiteral("100%")},
+        {QStringLiteral("framePacing"), QStringLiteral("0")},
+        {QStringLiteral("ramTrim"), QStringLiteral("driver-cache")},
+        {QStringLiteral("idleSaver"), QStringLiteral("0")},
+        {QStringLiteral("perfOverlay"), QStringLiteral("0")},
+        {QStringLiteral("panelCorner"), QStringLiteral("top-left")},
+        {QStringLiteral("panelSize"), QStringLiteral("100")},
+        {QStringLiteral("panelBackground"), QStringLiteral("50")},
+        {QStringLiteral("statsSeeThrough"), QStringLiteral("0")},
+        {QStringLiteral("hdrPaperWhite"), QStringLiteral("150")},
+        {QStringLiteral("hdrPeak"), QStringLiteral("auto")},
+        {QStringLiteral("hudScale"), QStringLiteral("100%")},
+        {QStringLiteral("skipMovies"), QStringLiteral("0")},
+        {QStringLiteral("weather"), QStringLiteral("game")},
+        {QStringLiteral("crowdDensity"), QStringLiteral("100%")},
+        {QStringLiteral("trafficDensity"), QStringLiteral("100%")},
+        {QStringLiteral("prompts"), QStringLiteral("auto")},
+        {QStringLiteral("radialSensitivity"), QStringLiteral("0.008")},
+        {QStringLiteral("mapDragSensitivity"), QStringLiteral("2.5")},
+        {QStringLiteral("mapKeySpeed"), QStringLiteral("0.5")},
+        {QStringLiteral("playstationPads"), QStringLiteral("auto")},
+        {QStringLiteral("adaptiveTriggers"), QStringLiteral("auto")},
+        {QStringLiteral("triggerStrength"), QStringLiteral("strong")},
+        {QStringLiteral("l2Strength"), QStringLiteral("same")},
+        {QStringLiteral("r2Strength"), QStringLiteral("same")},
+        {QStringLiteral("lightBar"), QStringLiteral("dynamic")},
+        {QStringLiteral("dsHaptics"), QStringLiteral("auto")},
+        {QStringLiteral("hapticsGain"), QStringLiteral("8")},
+        {QStringLiteral("worldSpeakers"), QStringLiteral("1")},
+        {QStringLiteral("language"), QStringLiteral("auto")},
+        {QStringLiteral("frameRate"), QStringLiteral("30")},
+        {QStringLiteral("upscalerMode"), QStringLiteral("performance")},
+        {QStringLiteral("frameGeneration"), QStringLiteral("off")},
+        {QStringLiteral("reflex"), QStringLiteral("on")},
+        {QStringLiteral("hudPlacement"), QStringLiteral("centered")}};
+    for (const auto& [key, value] : ownDefaults) {
+        const RunnerSpec::Setting* s = setting(key);
+        QVERIFY2(s && s->values.size() > 1 && s->labels.first() == QStringLiteral("Default (F1's)"), qPrintable(key));
+        QVERIFY2(s->values.indexOf(value) > 0, qPrintable(key));
+        const QVariantMap own{{key, value}};
+        QCOMPARE(r->processEnvironment(tokens, {}, false, own).value(s->variable), value);
+        const QVariantMap left{{key, QString()}};
+        QVERIFY2(!r->processEnvironment(tokens, {}, false, left).contains(s->variable), qPrintable(key));
+    }
+
+    // each row fits Game settings at the smallest window on Windows' fonts: a label and its longest choice within
+    // 44 characters, a switch's label within 31
+    for (const RunnerSpec::Setting& row : r->settings) {
+        qsizetype longest = 0;
+        for (const QString& label : row.labels)
+            longest = qMax(longest, label.size());
+        QVERIFY2(row.label.size() + longest <= 44, qPrintable(row.key));
+    }
+    for (const RunnerSpec::Option& o : r->options)
+        QVERIFY2(o.label.size() <= 31, qPrintable(o.key));
+
+    // the vehicle camera: Darner's default, on, after 1.5 s, off
+    const RunnerSpec::Setting* camera = setting(QStringLiteral("vehicleCamera"));
+    QVERIFY(camera);
+    QCOMPARE(camera->values, (QStringList{QString(), QStringLiteral("1"), QStringLiteral("auto"), QStringLiteral("0")}));
+    const QVariantMap off{{QStringLiteral("vehicleCamera"), QStringLiteral("0")}};
+    QCOMPARE(r->processEnvironment(tokens, {}, false, off).value(QStringLiteral("DARNER_VEHICLE_AUTO_CENTER")), QStringLiteral("0"));
+    QVERIFY(std::none_of(r->options.begin(), r->options.end(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("vehicleCenter"); }));
+
+    // the screen effects its F1 menu leaves out by default are kept by 0, never asked out by 1
+    for (const char* name : {"DARNER_NO_VIGNETTE", "DARNER_NO_AIM_VIGNETTE", "DARNER_NO_SCREEN_GRADIENT", "DARNER_NO_SCREEN_OVERLAY", "DARNER_NO_LENS_FLARE", "DARNER_NO_DOF"}) {
+        const auto it = std::find_if(r->options.begin(), r->options.end(), [name](const RunnerSpec::Option& o) {
+            return !o.environment.isEmpty() && o.environment.first().first == QLatin1String(name);
+        });
+        QVERIFY2(it != r->options.end(), name);
+        const QList<QPair<QString, QString>> kept{{QLatin1String(name), QStringLiteral("0")}};
+        QCOMPARE(it->environment, kept);
+        QVERIFY2(!it->on, name);
+    }
+
+    // the window is docked: no borderless row, and an inherited one is cleared
+    QVERIFY(r->clearEnvironment.contains(QStringLiteral("DARNER_DISPLAY_MODE")));
+    qputenv("DARNER_DISPLAY_MODE", "borderless");
+    const QProcessEnvironment env = r->processEnvironment(tokens, {}, false);
+    qunsetenv("DARNER_DISPLAY_MODE");
+    QVERIFY(!env.contains(QStringLiteral("DARNER_DISPLAY_MODE")));
+
+    // the shader compile threads: Darner's own count unless a named mode is picked, its launchers' high among them
+    const RunnerSpec::Setting* threads = setting(QStringLiteral("compileThreads"));
+    QVERIFY(threads);
+    QCOMPARE(threads->values.first(), QString());
+    QVERIFY(threads->values.contains(QStringLiteral("high")));
+    // DLSS model offers M, its F1 row's fourth
+    QVERIFY(setting(QStringLiteral("dlssPreset"))->values.contains(QStringLiteral("m")));
+
+    // left out: what needs a file this entry does not fetch, claims or unlocks, or moves its start or folders
+    const QStringList never{QStringLiteral("DARNER_FRAME_WARP"),        QStringLiteral("DARNER_FRAME_WARP_MAX_DEG"), QStringLiteral("DARNER_FSR4_INT8"),
+                            QStringLiteral("DARNER_MFG_UNLOCKER"),      QStringLiteral("DARNER_FORCE_MFG_RTX40"),    QStringLiteral("DARNER_DLC_OWNED"),
+                            QStringLiteral("DARNER_OFFLINE_STORE"),     QStringLiteral("DARNER_ENGINE"),             QStringLiteral("DARNER_DISPLAY_MODE"),
+                            QStringLiteral("DARNER_PRELOAD"),           QStringLiteral("DARNER_PRELOAD_JOBS"),       QStringLiteral("DARNER_SCREENSHOT_DIR"),
+                            QStringLiteral("DARNER_NV_HEAP_OFFER"),     QStringLiteral("DARNER_CACHE_DIR"),          QStringLiteral("DARNER_HOME")};
+    for (const RunnerSpec::Option& o : r->options) {
+        for (const auto& [name, value] : o.environment)
+            QVERIFY2(!never.contains(name), qPrintable(o.key));
+    }
+    for (const RunnerSpec::Setting& s : r->settings) {
+        QVERIFY2(!never.contains(s.variable), qPrintable(s.key));
+        QVERIFY2(!s.values.contains(QStringLiteral("dittosr")) && !s.values.contains(QStringLiteral("ditto")), qPrintable(s.key));
+    }
 }
 
 // Direct3D 12 GPU upload heaps: what Direct3D 12 answered decides; without an answer, the Windows build
