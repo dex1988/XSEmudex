@@ -104,6 +104,7 @@ private slots:
     void vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
     void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
+    void xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
@@ -388,7 +389,8 @@ void TestRunners::curatedList()
     const QStringList catalogIds{QStringLiteral("larp"), QStringLiteral("larp-gimzzy"), QStringLiteral("larp-community"), QStringLiteral("larp-community-amd"),
                                  QStringLiteral("larp-amd"), QStringLiteral("clancy"), QStringLiteral("vodka"), QStringLiteral("vodka-rdna"), QStringLiteral("vodka-continued"),
                                  QStringLiteral("tequila"), QStringLiteral("jaxe"),
-                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("darner"), QStringLiteral("victory-lite")};
+                                 QStringLiteral("larp-more-better"), QStringLiteral("sandbar"), QStringLiteral("xiaohu"), QStringLiteral("darner"),
+                                 QStringLiteral("victory-lite")};
     const QStringList fixtureIds{QStringLiteral("fixture-release"), QStringLiteral("fixture-wrong-hash"), QStringLiteral("fixture-source"),
                                  QStringLiteral("fixture-remotes"), QStringLiteral("fixture-archive"), QStringLiteral("fixture-archive-wrong-hash"),
                                  QStringLiteral("fixture-replaced")};
@@ -811,6 +813,80 @@ void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefau
     const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
     QCOMPARE(v->runArguments(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, chosen),
              (QStringList{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+}
+
+// Xiaohu starts victory.exe, its Classic engine, the way its launch script starts its recommended mode: run <exe>
+// --execute --console <console>, with its documented --direct, since victory.exe refuses a start from any launcher
+// but its own otherwise. Its Native engine is never asked for, its launcher's token never passed, and no add-on is
+// called owned, even when the launcher's own environment holds those variables. Its saves go in the runner's data\.
+void TestRunners::xiaohuLaunchesItsClassicEngineDirectlyAndClaimsNoAddOn()
+{
+    const RunnerSpec* x = Runners::find(QStringLiteral("xiaohu"));
+    QVERIFY(x);
+    QCOMPARE(x->executable, QStringLiteral("target/release/victory.exe"));
+    QCOMPARE(x->recommendFor, RunnerSpec::Vendor::Any);
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    const auto lockhart = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const auto anaconda = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("anaconda"), 0);
+    const QStringList start{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--direct"), QStringLiteral("--console")};
+    QCOMPARE(x->runArguments(lockhart, {}, {}).mid(0, start.size() + 1), (start + QStringList{QStringLiteral("series-s")}));
+    QCOMPARE(x->runArguments(anaconda, {}, {}).mid(0, start.size() + 1), (start + QStringList{QStringLiteral("series-x")}));
+
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC"})
+        qputenv(name, "all");
+    qputenv("XIAOHU_ENGINE", "native");
+    qputenv("XIAOHU_LAUNCHED_BY", "xiaohu-launcher");
+    qputenv("XIAOHU_MFG_UNLOCKER", "1");
+    const QProcessEnvironment env = x->processEnvironment(lockhart, {}, false);
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC", "XIAOHU_ENGINE", "XIAOHU_LAUNCHED_BY", "XIAOHU_MFG_UNLOCKER"}) {
+        qunsetenv(name);
+        QVERIFY2(!env.contains(QString::fromLatin1(name)), name);
+    }
+    for (const char* name : {"LARP_OWNED", "LARP_DLC_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "XIAOHU_DLC", "XIAOHU_ENGINE", "XIAOHU_LAUNCHED_BY"})
+        QVERIFY2(x->clearEnvironment.contains(QString::fromLatin1(name)), name);
+    const auto native = [](QString value) { return QDir::toNativeSeparators(value.replace(QLatin1Char('\\'), QLatin1Char('/'))); };
+    const QString data = QDir::toNativeSeparators(QDir(x->homeDir()).filePath(QStringLiteral("data")));
+    QCOMPARE(native(env.value(QStringLiteral("VICTORY_DATA_DIR"))), data);
+    QCOMPARE(native(env.value(QStringLiteral("XIAOHU_DATA_DIR"))), data);
+    QCOMPARE(env.value(QStringLiteral("XIAOHU_FRAME_GENERATION")), QStringLiteral("2x"));
+
+    QStringList declared;
+    for (const auto& [name, value] : x->environment)
+        declared << name;
+    for (const RunnerSpec::Option& o : x->options) {
+        for (const auto& [name, value] : o.environment)
+            declared << name;
+    }
+    for (const RunnerSpec::Setting& s : x->settings)
+        declared << s.variable;
+    const QString all = declared.join(QLatin1Char(' '));
+    for (const char* word : {"OWNED", "DLC", "ENTITLE", "UNLOCK_ADDON", "XIAOHU_ENGINE", "LAUNCHED_BY"})
+        QVERIFY2(!all.contains(QLatin1String(word)), word);
+
+    // its release zip wraps everything in one folder named for its version, which the install record's executable
+    // keeps: {installDir} names that folder, where the fetches and the mods folder victory.exe reads are
+    const auto installTokenOf = [](const QList<QPair<QString, QString>>& tokens) {
+        for (const auto& [name, value] : tokens)
+            if (name == QLatin1String("installDir"))
+                return QDir::fromNativeSeparators(value);
+        return QString();
+    };
+    QCOMPARE(installTokenOf(lockhart), x->installDir());
+    const QString wrapper = QStringLiteral("Xiaohu-Victory-Nvidia-") + x->releaseTag;
+    QVERIFY(QDir().mkpath(x->dataDir()));
+    QFile record(QDir(x->dataDir()).filePath(QStringLiteral("runner.json")));
+    QVERIFY(record.open(QIODevice::WriteOnly));
+    record.write(QJsonDocument(QJsonObject{{QStringLiteral("id"), x->id}, {QStringLiteral("version"), x->releaseTag},
+                                           {QStringLiteral("executable"), wrapper + QStringLiteral("/target/release/victory.exe")}})
+                     .toJson());
+    record.close();
+    const QString package = QDir(x->installDir()).filePath(wrapper);
+    QCOMPARE(x->packageDir(), package);
+    const auto installed = x->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    QCOMPARE(installTokenOf(installed), package);
+    QCOMPARE(QDir::cleanPath(RunnerSpec::expand(x->mods.pluginsInto, installed)), QDir(package).filePath(QStringLiteral("mods")));
+    QCOMPARE(native(x->processEnvironment(installed, {}, false).value(QStringLiteral("XIAOHU_XESS_PATH"))), QDir::toNativeSeparators(QDir(package).filePath(QStringLiteral("xess"))));
+    QVERIFY(QFile::remove(record.fileName()));
 }
 
 // Tequila starts the way its own launcher starts its classic version (launcher/src-tauri/src/process.rs
@@ -3661,6 +3737,13 @@ void TestRunners::parsers_data()
                                                  "another, 3 bad; 62500 to make, 10 processes"
                                               << qint64(0) << qint64(62500);
     QTest::newRow("darner next build tick") << "darner-preload" << "making pipelines: 3000 of 62500, 95 s" << qint64(3000) << qint64(62500);
+    // Xiaohu's preload, lines as crates/xiaohu-gpu/src/pipeline/make.rs prints them at v4.1.1
+    QTest::newRow("xiaohu translating") << "xiaohu-preload" << "[preload] phase=translate 812 / 2410 (33.7%) | 410.2/s | 2s" << qint64(812) << qint64(2410);
+    QTest::newRow("xiaohu resuming") << "xiaohu-preload" << "[preload] resuming: 21000 / 62500 already cached on disk (41500 remaining)" << qint64(21000) << qint64(62500);
+    QTest::newRow("xiaohu building") << "xiaohu-preload"
+                                     << "[preload] 3000 / 62500 (4.8%) | cached: 2000 | compiled: 998 | failed: 2 | 31.6/s | 95s | eta: 1880s"
+                                     << qint64(3000) << qint64(62500);
+    QTest::newRow("xiaohu intel") << "xiaohu-preload" << "[preload] Intel workers: 400 / 9000 descriptors | 12.5/s" << qint64(400) << qint64(9000);
     QTest::newRow("generic") << "other" << "step 3/9" << qint64(3) << qint64(9);
 }
 
@@ -3681,6 +3764,12 @@ void TestRunners::parsers()
     QCOMPARE(ProgressParsers::parse(QStringLiteral("coolfox-shaders"), QStringLiteral("     12  wave64 lane intrinsic  (e.g. 00ff13a2c4b5d6e7)"))->detail,
              QStringLiteral("12 do not translate: wave64 lane intrinsic"));
     QCOMPARE(ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("3000 of 62500, 95 s"))->phase, QStringLiteral("Building pipelines"));
+    QCOMPARE(ProgressParsers::parse(QStringLiteral("xiaohu-preload"), QStringLiteral("[preload] phase=translate 812 / 2410 (33.7%) | 410.2/s | 2s"))->phase,
+             QStringLiteral("Translating shaders"));
+    QCOMPARE(ProgressParsers::parse(QStringLiteral("xiaohu-preload"),
+                                    QStringLiteral("[preload] 3000 / 62500 (4.8%) | cached: 2000 | compiled: 998 | failed: 2 | 31.6/s | 95s"))->detail,
+             QStringLiteral("2 failed"));
+    QVERIFY(!ProgressParsers::parse(QStringLiteral("xiaohu-preload"), QStringLiteral("[preload] driver shader cache drive C: 40.1 GB free (needs about 1.5-2.5 GB).")).has_value());
     QCOMPARE(ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("1000 of 5595 in the library, 12 s"))->phase, QStringLiteral("Storing pipelines for loading"));
     QVERIFY(!ProgressParsers::parse(QStringLiteral("darner-preload"), QStringLiteral("Preloading shaders: every shader of the title is translated")).has_value());
     QCOMPARE(ProgressParsers::parse(QStringLiteral("victory-warm"), QStringLiteral("2101 made in 133 s (2 have no host pipeline, 1 ended their process); ms each: median 9.1, p90 30.2, p99 120.0, most 900, sum 40 s"))->failed, 3);
