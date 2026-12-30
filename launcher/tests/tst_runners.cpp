@@ -607,7 +607,8 @@ void TestRunners::vodkaLaunchesAsItsAuthorsLauncher()
 // (sharing render target memory by the card, freeing empty pages, the title screen fix, F10's smooth lamp
 // shadows, Resizable BAR) and set only when chosen. LARP_OWNED, which that launcher sets from two add-on switches
 // of its own, never reaches it, even when the launcher's own environment holds it, and neither does the other add-on
-// variable its second renderer reads.
+// variable its second renderer reads. Path tracing starts only with its switch, which also asks for DLSS and no frame
+// generation as that launcher does, and FasterMP's Play online never comes from the launcher's own environment.
 void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
 {
     const RunnerSpec* v = Runners::find(QStringLiteral("vodka-continued"));
@@ -627,7 +628,10 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     qputenv("LARP_XSTORE_LOCAL_DURABLE_IDS", "9PN4LLBR8RCH");
     qputenv("LARP_ALIAS_SHARE", "1");
     qputenv("LARP_KIND_LOOKUP_GUARD", "0");
+    qputenv("VODKA_PT_FULL", "1");
+    qputenv("VODKA_PLAY_ONLINE", "1");
     const QProcessEnvironment defaults = v->processEnvironment(lockhart, {}, false);
+    const QProcessEnvironment tracing = v->processEnvironment(lockhart, {{QStringLiteral("pathTracing"), true}}, false);
     const QProcessEnvironment chosen = v->processEnvironment(lockhart, {{QStringLiteral("mfgUnlocker"), true}}, false,
                                                              {{QStringLiteral("aliasShare"), QStringLiteral("0")}, {QStringLiteral("trimEmptyPages"), QStringLiteral("0")},
                                                               {QStringLiteral("kindLookupGuard"), QStringLiteral("0")}, {QStringLiteral("shadowSmoothing"), QStringLiteral("0")},
@@ -636,6 +640,13 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     qunsetenv("LARP_XSTORE_LOCAL_DURABLE_IDS");
     qunsetenv("LARP_ALIAS_SHARE");
     qunsetenv("LARP_KIND_LOOKUP_GUARD");
+    qunsetenv("VODKA_PT_FULL");
+    qunsetenv("VODKA_PLAY_ONLINE");
+    QVERIFY(!defaults.contains(QStringLiteral("VODKA_PT_FULL")) && !defaults.contains(QStringLiteral("VODKA_PLAY_ONLINE")));
+    QCOMPARE(tracing.value(QStringLiteral("VODKA_PT_FULL")), QStringLiteral("1"));
+    QCOMPARE(tracing.value(QStringLiteral("LARP_UPSCALER")), QStringLiteral("dlss"));
+    QCOMPARE(tracing.value(QStringLiteral("LARP_FRAME_GENERATION")), QStringLiteral("off"));
+    QVERIFY(!tracing.contains(QStringLiteral("VODKA_PLAY_ONLINE")));
     auto larpNames = [](const QProcessEnvironment& env) {
         QStringList names;
         for (const QString& name : env.keys())
@@ -667,7 +678,9 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QCOMPARE(native(chosen.value(QStringLiteral("LARP_MFG_UNLOCKER"))), inInstall(QStringLiteral("mfg/MFGUnlocker.dll")));
     for (const char* name : {"LARP_OWNED", "LARP_XSTORE_LOCAL_DURABLE_IDS", "LARP_ALIAS_SHARE", "LARP_KIND_LOOKUP_GUARD", "LARP_TRIM_EMPTY_PAGES",
                              "LARP_SHADOW_SMOOTHING", "LARP_FG_CAR_FIX", "LARP_FG_EDGE_FIX", "LARP_PSO_FIRST_BIND_LOCK", "LARP_RESIDENCY_TITLE_HEAP",
-                             "LARP_4K_UI_PLANE", "LARP_RESIZABLE_BAR", "LARP_ANTI_LAG", "LARP_STEREO_AUDIO", "LARP_NATIVE_RADEON"})
+                             "LARP_4K_UI_PLANE", "LARP_RESIZABLE_BAR", "LARP_ANTI_LAG", "LARP_STEREO_AUDIO", "LARP_NATIVE_RADEON",
+                             "LARP_PRELOAD_LATER", "LARP_RT_NVAPI_NATIVE", "LARP_BG_MUTE_STEREO", "VODKA_PT_FULL", "VODKA_PLAY_ONLINE",
+                             "SIXM_LAUNCH_JOIN"})
         QVERIFY2(v->clearEnvironment.contains(QString::fromLatin1(name)), name);
     QStringList declared;
     for (const auto& [name, value] : v->environment)
@@ -925,6 +938,14 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"trophyVolume", "LARP_ACHIEVEMENT_VOLUME", "0"},
         {"frameRate", "LARP_FRAME_RATE", "25"},
         {"mipBias", "LARP_MIP_BIAS", "-0.6"},
+        {"resolution", "LARP_RESOLUTION", "3840x1200"},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "203"},
+        {"yellowFilter", "LARP_YELLOW_FILTER", "0%"},
+        {"firstPerson", "LARP_FIRST_PERSON", "on"},
+        {"f10Style", "LARP_F10_STYLE", "game"},
+        {"panelScale", "LARP_PANEL_SCALE", "150%"},
+        {"panelOpacity", "LARP_PANEL_OPACITY", "50%"},
+        {"hudPlacement", "LARP_HUD_PLACEMENT", "screen edges"},
         // F10's own default (bindings.ini's for the prompts) as a choice of its own, over what F10 saved
         {"hdr", "LARP_HDR", "off"},
         {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
@@ -945,6 +966,13 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         {"crowdDensity", "LARP_CROWD_DENSITY", "100%"},
         {"trafficDensity", "LARP_TRAFFIC_DENSITY", "100%"},
         {"prompts", "LARP_PROMPTS", "auto"},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "150"},
+        {"yellowFilter", "LARP_YELLOW_FILTER", "100%"},
+        {"firstPerson", "LARP_FIRST_PERSON", "off"},
+        {"f10Style", "LARP_F10_STYLE", "tequila"},
+        {"panelScale", "LARP_PANEL_SCALE", "100%"},
+        {"panelOpacity", "LARP_PANEL_OPACITY", "80%"},
+        {"hudPlacement", "LARP_HUD_PLACEMENT", "centered"},
     };
     for (const auto& row : rows) {
         const QString key = QString::fromLatin1(row.key);
@@ -960,9 +988,10 @@ void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
         QCOMPARE(chosen.value(variable), QString::fromLatin1(row.value));
         QCOMPARE(chosen.value(QStringLiteral("LARP_ENGINE")), QStringLiteral("classic"));
     }
-    // never the window mode XSEmu docks, nor what needs a file the entry does not fetch, nor the variable only the native version reads
+    // never the window mode or monitor XSEmu docks, nor what needs a file the entry does not fetch, nor the variables only the native version reads
     for (const RunnerSpec::Setting& s : t->settings) {
-        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_IMPULSE_TRIGGERS"})
+        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_DISPLAY", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_OPTISCALER_XEFG",
+                                 "LARP_IMPULSE_TRIGGERS", "LARP_PAD_MENU_CHORD"})
             QVERIFY2(s.variable != QLatin1String(left), left);
     }
 }
