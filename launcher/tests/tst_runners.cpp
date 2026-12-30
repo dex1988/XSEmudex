@@ -101,13 +101,16 @@ private slots:
     void vodkaLaunchesAsItsAuthorsLauncher();
     void vodkaRdnaLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly();
     void tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn();
+    void tequilaOffersItsLaunchersRowsUnsetUntilChosen();
     void jaxeLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
     void jaxeOffersItsLaunchersOwnRows();
     void larpMoreBetterLaunchesAsItsLauncherAndClaimsNoAddOn();
     void larpMoreBetterOffersItsLaunchersSettingsAsVariables();
     void larpMoreBetterSetsItsLmbTomlOnlyRowsInTheFile();
     void clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn();
+    void clancyPassesItsLaunchersChoicesOnlyWhenChosen();
     void larpGimzzyLaunchesAsItsPackage();
     void larpGimzzyOffersItsLaunchersSettings();
     void victoryLite();
@@ -678,6 +681,125 @@ void TestRunners::vodkaContinuedLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
 }
 
+// Vodka Continued's launcher offers F10's picture options on its Settings page and writes them into F10's
+// settings.ini; vodka-continued.exe takes each of them from a variable too, which wins over the file. Game settings
+// offers them with a Default that sets nothing, so F10's own choice stays, and sets a variable only when another
+// choice is made, as it does for its launcher's own options (rendering threads, texture cache and bias, the
+// DirectStorage cache, the light bar, button icons, keyboard and mouse, native PlayStation input, lazy pipelines).
+// A value of one of them in the launcher's own environment never reaches the run. Resolution's Default is the
+// game's own saved size: F10 has no resolution.
+void TestRunners::vodkaContinuedOffersItsLaunchersSettingsAndF10sOnTheirNonDefaultSideOnly()
+{
+    const RunnerSpec* v = Runners::find(QStringLiteral("vodka-continued"));
+    QVERIFY(v);
+    const auto lockhart = v->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    struct Row {
+        const char* key;
+        const char* variable;
+        const char* value;
+        SettingCategory category;
+    };
+    const Row rows[] = {
+        {"upscaler", "LARP_UPSCALER", "xess", SettingCategory::Graphics},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "ultra performance", SettingCategory::Graphics},
+        {"sharpening", "LARP_SHARPENING", "0.5", SettingCategory::Graphics},
+        {"sharpener", "LARP_SHARPENER", "nis", SettingCategory::Graphics},
+        {"rayReconstruction", "LARP_RR", "on", SettingCategory::Graphics},
+        {"rawReflections", "LARP_RR_RAW", "on", SettingCategory::Graphics},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "3x", SettingCategory::Graphics},
+        {"frameGenerator", "LARP_FRAME_GENERATOR", "fsr", SettingCategory::Graphics},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "1", SettingCategory::Graphics},
+        {"textureSharpness", "LARP_SECONDARY_MIP_BIAS", "soft", SettingCategory::Graphics},
+        {"anisotropicFiltering", "LARP_ANISO_16", "off", SettingCategory::Graphics},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "on", SettingCategory::Graphics},
+        {"drawScale", "LARP_DRAW_SCALE", "70%", SettingCategory::Graphics},
+        {"mipBias", "LARP_MIP_BIAS", "-0.5", SettingCategory::Graphics},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "off", SettingCategory::Graphics},
+        {"vignette", "LARP_VIGNETTE", "off", SettingCategory::Graphics},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "off", SettingCategory::Graphics},
+        {"darkEdges", "LARP_DARK_EDGES", "off", SettingCategory::Graphics},
+        {"heatHaze", "LARP_HEAT_HAZE", "off", SettingCategory::Graphics},
+        {"colorFilter", "LARP_COLOR_FILTER", "50", SettingCategory::Graphics},
+        {"framePacing", "LARP_FRAME_PACING", "off", SettingCategory::Performance},
+        {"reflex", "LARP_REFLEX", "boost", SettingCategory::Performance},
+        {"antiLag", "LARP_ANTI_LAG", "on", SettingCategory::Performance},
+        {"renderingThreads", "LARP_SUBRENDER_WORKERS", "6", SettingCategory::Performance},
+        {"keptMips", "LARP_KEPT_MIPS_MB", "1024", SettingCategory::Performance},
+        {"directStorageCache", "LARP_DSTORAGE_CACHE_GB", "32", SettingCategory::Performance},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "50%", SettingCategory::Performance},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "25%", SettingCategory::Performance},
+        {"hdr", "LARP_HDR", "on", SettingCategory::Display},
+        {"hdrPaperWhite", "LARP_HDR_PAPER_WHITE", "203", SettingCategory::Display},
+        {"firstPerson", "LARP_FIRST_PERSON", "vehicles", SettingCategory::Gameplay},
+        {"dsLightbar", "LARP_DS_LIGHTBAR", "amber", SettingCategory::Controls},
+        {"prompts", "LARP_PROMPTS", "playstation", SettingCategory::Controls},
+        {"keyboardMouse", "LARP_MNK", "0", SettingCategory::Controls},
+    };
+    QVariantMap chosen;
+    for (const Row& row : rows) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [&row](const RunnerSpec::Setting& s) { return s.key == QLatin1String(row.key); });
+        QVERIFY2(it != v->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QCOMPARE(it->category, row.category);
+        QVERIFY2(it->values.first().isEmpty() && it->labels.first().startsWith(QLatin1String("Default")), row.key);
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(it->arguments.isEmpty() && it->runnerArguments.isEmpty(), row.key);
+        chosen.insert(QString::fromLatin1(row.key), QString::fromLatin1(row.value));
+    }
+    const auto resolution = std::find_if(v->settings.cbegin(), v->settings.cend(), [](const RunnerSpec::Setting& s) { return s.key == QLatin1String("resolution"); });
+    QVERIFY(resolution != v->settings.cend());
+    QCOMPARE(resolution->labels.first(), QStringLiteral("Default (the game's)"));
+
+    for (const Row& row : rows)
+        qputenv(row.variable, "from-the-launchers-environment");
+    qputenv("LARP_LAZY_PIPELINES", "1");
+    qputenv("LARP_DUALSENSE", "1");
+    const QProcessEnvironment defaults = v->processEnvironment(lockhart, {}, false);
+    const QProcessEnvironment picked = v->processEnvironment(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, false, chosen);
+    for (const Row& row : rows)
+        qunsetenv(row.variable);
+    qunsetenv("LARP_LAZY_PIPELINES");
+    qunsetenv("LARP_DUALSENSE");
+    for (const Row& row : rows) {
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        QCOMPARE(picked.value(QString::fromLatin1(row.variable)), QString::fromLatin1(row.value));
+    }
+    QVERIFY(!defaults.contains(QStringLiteral("LARP_LAZY_PIPELINES")));
+    QVERIFY(!defaults.contains(QStringLiteral("LARP_DUALSENSE")));
+    QCOMPARE(picked.value(QStringLiteral("LARP_LAZY_PIPELINES")), QStringLiteral("1"));
+    QCOMPARE(picked.value(QStringLiteral("LARP_DUALSENSE")), QStringLiteral("native"));
+    for (const char* key : {"lazyPipelines", "dsNative"}) {
+        const auto it = std::find_if(v->options.cbegin(), v->options.cend(), [key](const RunnerSpec::Option& o) { return o.key == QLatin1String(key); });
+        QVERIFY2(it != v->options.cend() && !it->on && it->arguments.isEmpty(), key);
+    }
+
+    // F10 saves each of its choices for the next start; each row also offers F10's own default as a value of its
+    // own, which sets its variable over a saved choice, while Default sets nothing.
+    const QList<QPair<const char*, const char*>> f10Defaults{
+        {"sharpening", "0.2"}, {"sharpener", "rcas"}, {"rayReconstruction", "off"}, {"rawReflections", "off"}, {"frameGeneration", "off"},
+        {"textureDetail", "0"}, {"textureSharpness", "sharp"}, {"anisotropicFiltering", "on"}, {"fullReflections", "off"}, {"drawScale", "100%"},
+        {"depthOfField", "on"}, {"vignette", "on"}, {"aimVignette", "on"}, {"darkEdges", "on"}, {"heatHaze", "on"}, {"colorFilter", "0"},
+        {"framePacing", "on"}, {"reflex", "on"}, {"antiLag", "off"}, {"crowdDensity", "100%"}, {"trafficDensity", "100%"}, {"hdr", "off"},
+        {"hdrPaperWhite", "150"}, {"firstPerson", "off"}, {"prompts", "auto"}, {"frameRate", "60"}, {"shadowSmoothing", "1"}};
+    QVariantMap ownDefaults;
+    for (const auto& [key, value] : f10Defaults) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [key](const RunnerSpec::Setting& s) { return s.key == QLatin1String(key); });
+        QVERIFY2(it != v->settings.cend() && it->values.contains(QString::fromLatin1(value)), key);
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        ownDefaults.insert(QString::fromLatin1(key), QString::fromLatin1(value));
+    }
+    const QProcessEnvironment backToDefault = v->processEnvironment(lockhart, {}, false, ownDefaults);
+    for (const auto& [key, value] : f10Defaults) {
+        const auto it = std::find_if(v->settings.cbegin(), v->settings.cend(), [key](const RunnerSpec::Setting& s) { return s.key == QLatin1String(key); });
+        QVERIFY2(!defaults.contains(it->variable), key);
+        QCOMPARE(backToDefault.value(it->variable), QString::fromLatin1(value));
+    }
+
+    const QString exe = QDir::toNativeSeparators(QStringLiteral("/g/Game.exe"));
+    QCOMPARE(v->runArguments(lockhart, {{QStringLiteral("lazyPipelines"), true}, {QStringLiteral("dsNative"), true}}, chosen),
+             (QStringList{QStringLiteral("run"), exe, QStringLiteral("--execute"), QStringLiteral("--console"), QStringLiteral("series-s"), QStringLiteral("--"), QStringLiteral("-skipToIIS")}));
+}
+
 // Tequila starts the way its own launcher starts its classic version (launcher/src-tauri/src/process.rs
 // prepare_command at its tag): its own LARP_* variables, LARP_ENGINE=classic so tequila.exe never turns to the
 // native version, the fetched runtimes' folders and shader-replace\ named, the budgets before "--" and -skipToIIS
@@ -755,6 +877,94 @@ void TestRunners::tequilaLaunchesItsClassicVersionAsItsLauncherAndClaimsNoAddOn(
         declared << s.variable;
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("OWNED")));
     QVERIFY(!declared.join(QLatin1Char(' ')).contains(QLatin1String("DURABLE")));
+}
+
+// Tequila's launcher rows that tequila.exe reads from a variable (its launch options and the rows of the game's settings
+// file it also takes from one) are choices that set nothing by default, so tequila.exe's own defaults and F10's saved
+// choices stay; each chosen one reaches the run as the variable its launcher or the game's settings registry names, F10's
+// own default among them, which puts it back over a saved choice.
+void TestRunners::tequilaOffersItsLaunchersRowsUnsetUntilChosen()
+{
+    const RunnerSpec* t = Runners::find(QStringLiteral("tequila"));
+    QVERIFY(t);
+    const auto tokens = t->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    const QProcessEnvironment defaults = t->processEnvironment(tokens, {}, false);
+    const struct {
+        const char* key;
+        const char* variable;
+        const char* value;
+    } rows[] = {
+        {"hdr", "LARP_HDR", "renodx"},
+        {"upscaler", "LARP_UPSCALER", "dlss"},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
+        {"sharpening", "LARP_SHARPENING", "off"},
+        {"dlssSharpener", "LARP_SHARPENER", "cas"},
+        {"rayReconstruction", "LARP_RR", "on"},
+        {"maxRayTracing", "LARP_RR_RAW_TITLE", "beer"},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "2x"},
+        {"frameGenerator", "LARP_FRAME_GENERATOR", "fsr"},
+        {"reflex", "LARP_REFLEX", "boost"},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "1"},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "on"},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "off"},
+        {"vignette", "LARP_VIGNETTE", "off"},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "off"},
+        {"darkEdges", "LARP_DARK_EDGES", "off"},
+        {"heatHaze", "LARP_HEAT_HAZE", "off"},
+        {"drawScale", "LARP_DRAW_SCALE", "80%"},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "50%"},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "50%"},
+        {"keptMips", "LARP_KEPT_MIPS_MB", "2048"},
+        {"texturePolicy", "LARP_TEXTURE_POLICY", "vram"},
+        {"dstorageCache", "LARP_DSTORAGE_CACHE_GB", "128"},
+        {"prompts", "LARP_PROMPTS", "playstation"},
+        {"hapticsGain", "LARP_HAPTICS_GAIN_DB", "-6"},
+        {"speakerGain", "LARP_DS_SPEAKER_GAIN_DB", "6"},
+        {"trophySize", "LARP_ACHIEVEMENT_SIZE", "large"},
+        {"trophyPlace", "LARP_ACHIEVEMENT_PLACE", "bottom-right"},
+        {"trophyVolume", "LARP_ACHIEVEMENT_VOLUME", "0"},
+        {"frameRate", "LARP_FRAME_RATE", "25"},
+        {"mipBias", "LARP_MIP_BIAS", "-0.6"},
+        // F10's own default (bindings.ini's for the prompts) as a choice of its own, over what F10 saved
+        {"hdr", "LARP_HDR", "off"},
+        {"upscalerMode", "LARP_UPSCALER_SCALE", "0.667"},
+        {"sharpening", "LARP_SHARPENING", "0.2"},
+        {"dlssSharpener", "LARP_SHARPENER", "rcas"},
+        {"rayReconstruction", "LARP_RR", "off"},
+        {"maxRayTracing", "LARP_RR_RAW_TITLE", "off"},
+        {"frameGeneration", "LARP_FRAME_GENERATION", "off"},
+        {"reflex", "LARP_REFLEX", "on"},
+        {"textureDetail", "LARP_TEXTURE_DETAIL", "0"},
+        {"fullReflections", "LARP_FULL_REFLECTIONS", "off"},
+        {"depthOfField", "LARP_DEPTH_OF_FIELD", "on"},
+        {"vignette", "LARP_VIGNETTE", "on"},
+        {"aimVignette", "LARP_AIM_VIGNETTE", "on"},
+        {"darkEdges", "LARP_DARK_EDGES", "on"},
+        {"heatHaze", "LARP_HEAT_HAZE", "on"},
+        {"drawScale", "LARP_DRAW_SCALE", "100%"},
+        {"crowdDensity", "LARP_CROWD_DENSITY", "100%"},
+        {"trafficDensity", "LARP_TRAFFIC_DENSITY", "100%"},
+        {"prompts", "LARP_PROMPTS", "auto"},
+    };
+    for (const auto& row : rows) {
+        const QString key = QString::fromLatin1(row.key);
+        const QString variable = QString::fromLatin1(row.variable);
+        const auto it = std::find_if(t->settings.cbegin(), t->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != t->settings.cend(), row.key);
+        QCOMPARE(it->variable, variable);
+        QCOMPARE(it->values.first(), QString());
+        QVERIFY2(it->category != SettingCategory::Other, row.key);
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(!defaults.contains(variable), row.variable);
+        const QProcessEnvironment chosen = t->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}});
+        QCOMPARE(chosen.value(variable), QString::fromLatin1(row.value));
+        QCOMPARE(chosen.value(QStringLiteral("LARP_ENGINE")), QStringLiteral("classic"));
+    }
+    // never the window mode XSEmu docks, nor what needs a file the entry does not fetch, nor the variable only the native version reads
+    for (const RunnerSpec::Setting& s : t->settings) {
+        for (const char* left : {"LARP_DISPLAY_MODE", "LARP_NEURAL_RENDERING", "LARP_FRAME_WARP_MAX_DEG", "LARP_XEMFG", "LARP_IMPULSE_TRIGGERS"})
+            QVERIFY2(s.variable != QLatin1String(left), left);
+    }
 }
 
 // vodka-rdna starts the way its author's launcher does (VODKA's launcher/src-tauri/src/process.rs at its tag):
@@ -1457,6 +1667,136 @@ void TestRunners::clancyLaunchesAsItsAuthorsLauncherAndClaimsNoAddOn()
         QVERIFY2(!s.variable.contains(QLatin1String("OWNED")), qPrintable(s.key));
     for (const auto& [name, value] : c->environment)
         QVERIFY2(!name.contains(QLatin1String("OWNED")), qPrintable(name));
+}
+
+// Clancy's launcher writes most of its choices into the files its F10 menu keeps, and clancy.exe reads a variable
+// for each that wins over the file. Each such row here leaves its variable unset by default, so the F10 menu's
+// choice stays, and passes the value only once picked. GPU crash data is three-way: on an Intel card clancy.exe
+// turns it on by itself, and only a 0 turns it off.
+void TestRunners::clancyPassesItsLaunchersChoicesOnlyWhenChosen()
+{
+    const RunnerSpec* c = Runners::find(QStringLiteral("clancy"));
+    QVERIFY(c);
+    const auto tokens = c->tokens(QStringLiteral("/g"), QStringLiteral("/g/Game.exe"), QStringLiteral("T"), QStringLiteral("lockhart"), 0);
+    for (const RunnerSpec::Setting& s : c->settings) {
+        QVERIFY2(!s.values.isEmpty() && s.values.first().isEmpty(), qPrintable(s.key));
+        QVERIFY2(s.labels.size() == s.values.size(), qPrintable(s.key));
+    }
+    const QProcessEnvironment defaults = c->processEnvironment(tokens, {}, false);
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } chosen[] = {
+        {"upscaler", "dlss", "CLANCY_UPSCALER"},
+        {"upscaleQuality", "1.0", "CLANCY_UPSCALER_SCALE"},
+        {"sharpening", "off", "CLANCY_SHARPENING"},
+        {"frameGeneration", "2x", "CLANCY_FRAME_GENERATION"},
+        {"frameGenerator", "mvfg", "CLANCY_FRAME_GENERATOR"},
+        {"textureDetail", "1", "CLANCY_TEXTURE_DETAIL"},
+        {"reflex", "off", "CLANCY_REFLEX"},
+        {"resolution", "2560x1440", "CLANCY_RESOLUTION"},
+        {"exposure", "-0.5", "CLANCY_EXPOSURE"},
+        {"hdrPaperWhite", "200", "CLANCY_HDR_PAPER_WHITE"},
+        {"hdrPeakNits", "1000", "CLANCY_HDR_MAX_NITS"},
+        {"hudScale", "75%", "CLANCY_HUD_SCALE"},
+        {"perfOverlay", "mini", "CLANCY_PERF_OVERLAY"},
+        {"overlayLanguage", "pt-BR", "CLANCY_LANGUAGE"},
+        {"controls", "mnk", "CLANCY_CONTROLS"},
+        {"prompts", "playstation", "CLANCY_PROMPTS"},
+        {"dsTriggers", "0", "CLANCY_DS_TRIGGERS"},
+        {"mouseSens", "1.5", "CLANCY_MOUSE_SENS"},
+        {"dsTriggerStrength", "weak", "CLANCY_DS_TRIGGER_STRENGTH"},
+        {"dsLightbar", "amber", "CLANCY_DS_LIGHTBAR"},
+        {"dsHaptics", "0", "CLANCY_DS_HAPTICS"},
+        {"dualSenseHaptics", "12", "CLANCY_HAPTICS_GAIN_DB"},
+        {"perfPanelCorner", "bottom-right", "CLANCY_PANEL_CORNER"},
+        {"perfPanelSize", "150", "CLANCY_PANEL_SCALE"},
+        {"perfPanelShade", "75", "CLANCY_PANEL_OPACITY"},
+        {"crowdDensity", "50%", "CLANCY_CROWD_DENSITY"},
+        {"trafficDensity", "25%", "CLANCY_TRAFFIC_DENSITY"},
+        {"gpuCrashData", "0", "CLANCY_D3D12_DRED"},
+    };
+    for (const auto& row : chosen) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QVERIFY2(it->values.contains(QString::fromLatin1(row.value)), row.key);
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        const QProcessEnvironment env = c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}});
+        QCOMPARE(env.value(QString::fromLatin1(row.variable)), QString::fromLatin1(row.value));
+    }
+    // clancy.exe's own default as a value of its own, which the variable sets over a value the F10 menu saved
+    const struct {
+        const char* key;
+        const char* value;
+        const char* variable;
+    } ownDefaults[] = {
+        {"frameGeneration", "off", "CLANCY_FRAME_GENERATION"}, {"upscaleQuality", "0.5", "CLANCY_UPSCALER_SCALE"},
+        {"sharpening", "0.5", "CLANCY_SHARPENING"},           {"textureDetail", "full", "CLANCY_TEXTURE_DETAIL"},
+        {"reflex", "on", "CLANCY_REFLEX"},                    {"exposure", "0", "CLANCY_EXPOSURE"},
+        {"hdrPaperWhite", "150", "CLANCY_HDR_PAPER_WHITE"},   {"hudScale", "100%", "CLANCY_HUD_SCALE"},
+        {"perfOverlay", "0", "CLANCY_PERF_OVERLAY"},          {"perfPanelCorner", "top-left", "CLANCY_PANEL_CORNER"},
+        {"perfPanelSize", "100", "CLANCY_PANEL_SCALE"},       {"perfPanelShade", "50", "CLANCY_PANEL_OPACITY"},
+        {"overlayLanguage", "auto", "CLANCY_LANGUAGE"},       {"controls", "auto", "CLANCY_CONTROLS"},
+        {"prompts", "auto", "CLANCY_PROMPTS"},                {"dsTriggers", "auto", "CLANCY_DS_TRIGGERS"},
+        {"dsTriggerStrength", "strong", "CLANCY_DS_TRIGGER_STRENGTH"}, {"dsLightbar", "dynamic", "CLANCY_DS_LIGHTBAR"},
+        {"dsHaptics", "auto", "CLANCY_DS_HAPTICS"},           {"dualSenseHaptics", "8", "CLANCY_HAPTICS_GAIN_DB"},
+        {"crowdDensity", "100%", "CLANCY_CROWD_DENSITY"},     {"trafficDensity", "100%", "CLANCY_TRAFFIC_DENSITY"},
+        {"frameRate", "30", "CLANCY_FRAME_RATE"},             {"antiLag2", "1", "CLANCY_ANTILAG2"},
+    };
+    for (const auto& row : ownDefaults) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        QVERIFY2(it->values.indexOf(QString::fromLatin1(row.value)) > 0, row.key);
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        QCOMPARE(c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(row.value)}}).value(QString::fromLatin1(row.variable)),
+                 QString::fromLatin1(row.value));
+    }
+    const QProcessEnvironment crashDataOn = c->processEnvironment(tokens, {}, false, {{QStringLiteral("gpuCrashData"), QStringLiteral("1")}});
+    QCOMPARE(crashDataOn.value(QStringLiteral("CLANCY_D3D12_DRED")), QStringLiteral("1"));
+    QVERIFY(std::none_of(c->options.cbegin(), c->options.cend(), [](const RunnerSpec::Option& o) { return o.key == QLatin1String("gpuDebug"); }));
+
+    // what F10 also keeps is a setting, never a switch: Default leaves F10's, and both clancy.exe's own value and
+    // the other one are set outright
+    const struct {
+        const char* key;
+        const char* own;
+        const char* other;
+        const char* variable;
+    } threeWay[] = {
+        {"hdrOutput", "0", "1", "CLANCY_HDR"},
+        {"vsync", "0", "1", "CLANCY_VSYNC"},
+        {"firstPerson", "0", "1", "CLANCY_FIRST_PERSON"},
+        {"fgBackend", "ngx", "streamline", "CLANCY_FG_BACKEND"},
+        {"rayReconstruction", "0", "1", "CLANCY_DLSS_RR"},
+        {"fsrRayRegen", "0", "1", "CLANCY_FSR_RAY_REGEN"},
+        {"hudPlacement", "centered", "screen edges", "CLANCY_HUD_PLACEMENT"},
+        {"ultrawideMenus", "1", "0", "CLANCY_UW_MENUS"},
+        {"rainFix", "1", "0", "CLANCY_RAIN_FIX"},
+        {"panelSmallDetail", "1", "0", "CLANCY_PANEL_SMALL_DETAIL"},
+    };
+    for (const auto& row : threeWay) {
+        const QString key = QString::fromLatin1(row.key);
+        const auto it = std::find_if(c->settings.cbegin(), c->settings.cend(), [&key](const RunnerSpec::Setting& s) { return s.key == key; });
+        QVERIFY2(it != c->settings.cend(), row.key);
+        QCOMPARE(it->variable, QString::fromLatin1(row.variable));
+        QCOMPARE(it->labels.first(), QStringLiteral("Default (F10's)"));
+        QCOMPARE(it->values, (QStringList{QString(), QString::fromLatin1(row.own), QString::fromLatin1(row.other)}));
+        QVERIFY2(!defaults.contains(QString::fromLatin1(row.variable)), row.variable);
+        for (const char* value : {row.own, row.other})
+            QCOMPARE(c->processEnvironment(tokens, {}, false, {{key, QString::fromLatin1(value)}}).value(QString::fromLatin1(row.variable)),
+                     QString::fromLatin1(value));
+    }
+    for (const char* gone : {"hdr", "vsync", "firstPerson", "streamlineFg", "rayReconstruction", "fsrRayRegen", "hudEdges", "noUltrawideMenus", "noRainFix", "panelNoDetail"})
+        QVERIFY2(std::none_of(c->options.cbegin(), c->options.cend(), [gone](const RunnerSpec::Option& o) { return o.key == QLatin1String(gone); }), gone);
+    const QProcessEnvironment metrics = c->processEnvironment(tokens, {{QStringLiteral("metricsFile"), true}}, false);
+    QVERIFY(!defaults.contains(QStringLiteral("CLANCY_METRICS")));
+    QCOMPARE(QDir::cleanPath(QDir::fromNativeSeparators(metrics.value(QStringLiteral("CLANCY_METRICS")))),
+             QDir::cleanPath(QDir(c->homeDir()).filePath(QStringLiteral("metrics.csv"))));
 }
 
 // larp (AMD) starts the way its package's bin/launch2.ps1 does: larp's launch, plus the options.ini and
