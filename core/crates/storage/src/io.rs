@@ -125,6 +125,13 @@ struct Staging {
 // SAFETY: the buffer is owned by one job at a time.
 unsafe impl Send for Staging {}
 
+// Retain only small, exactly matching buffers. The cache is bounded independently
+// of the number of in-flight reads and never holds a buffer owned by a job.
+const STAGING_CACHE_LIMIT: usize = 16 * 1024 * 1024;
+const STAGING_CACHE_ENTRY_LIMIT: usize = 2 * 1024 * 1024;
+const STAGING_CACHE_COUNT: usize = 32;
+static STAGING_CACHE: Mutex<Vec<Staging>> = Mutex::new(Vec::new());
+
 impl Staging {
     fn none() -> Staging {
         Staging { ptr: NonNull::dangling(), layout: Layout::new::<()>() }
@@ -136,6 +143,12 @@ impl Staging {
         }
         let layout = Layout::from_size_align(len, align).ok()?;
         let _scope = owner_scope(Owner::Storage);
+        if len <= STAGING_CACHE_ENTRY_LIMIT {
+            let mut cache = STAGING_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = cache.iter().position(|b| b.layout == layout) {
+                return Some(cache.swap_remove(i));
+            }
+        }
         // SAFETY: a layout of non-zero size.
         let ptr = NonNull::new(unsafe { std::alloc::alloc(layout) })?;
         Some(Staging { ptr, layout })
@@ -150,7 +163,7 @@ impl Staging {
     /// # Safety
     /// A read wrote them.
     unsafe fn bytes(&self, from: usize, len: usize) -> &[u8] {
-        assert!(from + len <= self.layout.size());
+        assert!(from.checked_add(len).is_some_and(|end| end <= self.layout.size()));
         // SAFETY: inside the buffer (checked) and written, as the caller says.
         unsafe { std::slice::from_raw_parts(self.ptr.as_ptr().add(from), len) }
     }
@@ -158,6 +171,16 @@ impl Staging {
 
 impl Drop for Staging {
     fn drop(&mut self) {
+        let size = self.layout.size();
+        if size > 0 && size <= STAGING_CACHE_ENTRY_LIMIT {
+            let _scope = owner_scope(Owner::Storage);
+            let mut cache = STAGING_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let retained: usize = cache.iter().map(|b| b.layout.size()).sum();
+            if cache.len() < STAGING_CACHE_COUNT && retained + size <= STAGING_CACHE_LIMIT {
+                cache.push(std::mem::replace(self, Staging::none()));
+                return;
+            }
+        }
         if self.layout.size() > 0 {
             // SAFETY: allocated by `new` with this layout.
             unsafe { std::alloc::dealloc(self.ptr.as_ptr(), self.layout) };
@@ -906,6 +929,20 @@ mod tests {
             // SAFETY: the reservation `new` made.
             unsafe { VirtualFree(self.0 as *mut c_void, 0, MEM_RELEASE) }.unwrap();
         }
+    }
+
+    #[test]
+    fn staging_cache_respects_layout_and_retention_limits() {
+        let buffers: Vec<_> = (0..40).map(|_| Staging::new(1024 * 1024, 4096).unwrap()).collect();
+        drop(buffers);
+        let cache = STAGING_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(cache.len() <= STAGING_CACHE_COUNT);
+        assert!(cache.iter().map(|b| b.layout.size()).sum::<usize>() <= STAGING_CACHE_LIMIT);
+        assert!(cache.iter().all(|b| b.ptr.as_ptr() as usize % b.layout.align() == 0));
+        drop(cache);
+        let b = Staging::new(8192, 4096).unwrap();
+        assert_eq!(b.layout.size(), 8192);
+        assert_eq!(b.ptr.as_ptr() as usize % 4096, 0);
     }
 
     #[test]
