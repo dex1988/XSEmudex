@@ -1,3 +1,4 @@
+# Core revival baseline
 # The new XSEmu Core (core/): tests and clippy on Linux (the platform-neutral logic), clippy for
 # the Windows target from Linux, and a build plus tests on Windows.
 name: core
