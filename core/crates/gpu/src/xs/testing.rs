@@ -4594,7 +4594,12 @@ mod device_family {
         sections::remove(base, total);
         // SAFETY: our view and section, no longer used.
         unsafe {
-            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void }).unwrap();
+            UnmapViewOfFile2(
+                windows::Win32::System::Threading::GetCurrentProcess(),
+                MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void },
+                UNMAP_VIEW_OF_FILE_FLAGS(0),
+            )
+            .unwrap();
             CloseHandle(section).unwrap();
         }
     }
