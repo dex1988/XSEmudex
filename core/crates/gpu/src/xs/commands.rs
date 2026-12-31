@@ -677,7 +677,11 @@ fn location(loc: *const Location) -> Option<D3D12_TEXTURE_COPY_LOCATION> {
     let (r, anon) = if l.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32 {
         (res.host().clone(), D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: l.footprint.Offset as u32 })
     } else {
-        let need = footprint_bytes(&l.footprint.Footprint);
+        let need = footprint_bytes(&l.footprint.Footprint)?;
+        if l.footprint.Offset.checked_add(need).is_none_or(|end| end > res.desc.Width) {
+            failures::failed(E_INVALIDARG, "texture copy footprint", || format!("footprint at {:#x}, {need:#x} bytes", l.footprint.Offset));
+            return None;
+        }
         let pieces = res.pieces(l.footprint.Offset, need);
         if pieces.len() > 1 {
             failures::failed(E_NOTIMPL, "ID3D12GraphicsCommandList::CopyTextureRegion (a footprint across runs of title memory)", || {
@@ -685,7 +689,11 @@ fn location(loc: *const Location) -> Option<D3D12_TEXTURE_COPY_LOCATION> {
             });
             return None;
         }
-        let (r, at, _) = pieces.into_iter().next()?;
+        let (r, at, len) = pieces.into_iter().next()?;
+        if len != need || at % 512 != 0 {
+            failures::failed(E_INVALIDARG, "texture copy footprint", || format!("host offset {at:#x}, mapped {len:#x} of {need:#x} bytes"));
+            return None;
+        }
         (r, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: at, ..l.footprint } })
     };
     // The resource (or its run) keeps the host resource alive past this clone, for the recorded command.
@@ -694,12 +702,15 @@ fn location(loc: *const Location) -> Option<D3D12_TEXTURE_COPY_LOCATION> {
 
 /// The bytes a buffer footprint spans: every row of every slice, the last row only as wide as the
 /// texture (rows of 4x4 blocks for block-compressed formats).
-fn footprint_bytes(f: &D3D12_SUBRESOURCE_FOOTPRINT) -> u64 {
+fn footprint_bytes(f: &D3D12_SUBRESOURCE_FOOTPRINT) -> Option<u64> {
+    if f.Width == 0 || f.Height == 0 || f.Depth == 0 || f.RowPitch == 0 || f.RowPitch % 256 != 0 {
+        return None;
+    }
     let block = matches!(f.Format.0, 70..=84 | 94..=99);
     let (rows, columns) = if block { (f.Height.div_ceil(4), f.Width.div_ceil(4)) } else { (f.Height, f.Width) };
     let element = crate::formats::dxgi::format(f.Format.0 as u32).map_or(u64::from(f.RowPitch), |x| u64::from(x.bytes));
     let last = (u64::from(columns) * element).min(u64::from(f.RowPitch));
-    (u64::from(rows) * u64::from(f.Depth)).saturating_sub(1) * u64::from(f.RowPitch) + last
+    (u64::from(rows) * u64::from(f.Depth) - 1).checked_mul(u64::from(f.RowPitch))?.checked_add(last)
 }
 
 /// The bytes one query of `kind` resolves to.
