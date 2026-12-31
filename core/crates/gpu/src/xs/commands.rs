@@ -713,6 +713,60 @@ fn footprint_bytes(f: &D3D12_SUBRESOURCE_FOOTPRINT) -> Option<u64> {
     (u64::from(rows) * u64::from(f.Depth) - 1).checked_mul(u64::from(f.RowPitch))?.checked_add(last)
 }
 
+/// Split a complete 2D buffer footprint into row-aligned host footprints.
+/// Validate every run before recording any copy.
+fn texture_strips(loc: &Location) -> Option<Vec<(ID3D12_TEXTURE_COPY_LOCATION, u32, u32)>> {
+    if loc.kind != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT.0 as u32 {
+        return None;
+    }
+    let res = resource(loc.resource)?;
+    let f = loc.footprint.Footprint;
+    if f.Depth != 1 {
+        return None;
+    }
+    let need = footprint_bytes(&f)?;
+    if loc.footprint.Offset.checked_add(need)? > res.desc.Width {
+        return None;
+    }
+    let pieces = res.pieces(loc.footprint.Offset, need);
+    if pieces.len() < 2 {
+        return None;
+    }
+    let block = if matches!(f.Format.0, 70..=84 | 94..=99) { 4 } else { 1 };
+    let pitch = u64::from(f.RowPitch);
+    let mut done = 0u64;
+    let mut strips = Vec::new();
+    for (r, at, len) in pieces {
+        let end = done.checked_add(len)?;
+        if len == 0 || end > need || at % 512 != 0 || done % pitch != 0 || (end != need && end % pitch != 0) {
+            return None;
+        }
+        let top = u32::try_from(done / pitch).ok()?.checked_mul(block)?;
+        let bottom = if end == need { f.Height } else { u32::try_from(end / pitch).ok()?.checked_mul(block)? };
+        let height = bottom.checked_sub(top)?;
+        if height == 0 || bottom > f.Height {
+            return None;
+        }
+        let footprint = D3D12_SUBRESOURCE_FOOTPRINT { Height: height, ..f };
+        if footprint_bytes(&footprint)? > len {
+            return None;
+        }
+        strips.push((
+            D3D12_TEXTURE_COPY_LOCATION {
+                pResource: borrow(&r),
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: at, Footprint: footprint },
+                },
+            },
+            top,
+            bottom,
+        ));
+        done = end;
+    }
+    (done == need).then_some(strips)
+}
+
 /// The bytes one query of `kind` resolves to.
 fn query_bytes(kind: u32) -> u64 {
     match kind {
@@ -762,6 +816,24 @@ unsafe extern "system" fn copy_texture_region<T: List>(
         && let Some(r) = resource(l.resource)
     {
         r.device.inner.fills.touch(r);
+    }
+    // Complete buffer-to-texture uploads can be split at row boundaries.
+    if area.is_null() && x == 0 && y == 0 && z == 0
+        && let (Some(dl), Some(sl)) = unsafe { (dst.as_ref(), src.as_ref()) }
+        && dl.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32
+        && let Some(dr) = resource(dl.resource)
+        && dr.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && let Some(strips) = texture_strips(sl)
+        && let Some(d) = location(dst)
+    {
+        rec(p).record_as(super::call_times::Kind::Copy, |l| {
+            for (strip, top, _) in &strips {
+                // SAFETY: validated complete row strips of live host buffers.
+                unsafe { l.CopyTextureRegion(&d, 0, *top, 0, strip, None) };
+            }
+        });
+        rec(p).probe("CopyTextureRegion");
+        return;
     }
     let (Some(d), Some(s)) = (location(dst), location(src)) else { return };
     // SAFETY: live host resources; the title's box, or null.
