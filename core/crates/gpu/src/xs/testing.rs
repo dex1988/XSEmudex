@@ -2791,8 +2791,8 @@ mod resources {
             let gathered = unsafe { std::slice::from_raw_parts(map(&readback), 24) };
             assert_eq!(gathered, bytes(edge - 12, 24), "the gathered arguments are the title's bytes");
 
-            // A texture copy's footprint or a query resolve that crosses from the first run into the second fails by
-            // name and is counted. A buffer view that does is read by address, page by page, and fails nothing.
+            // A texture copy's footprint across runs fails by name. A buffer view and a query resolve
+            // crossing between complete results are supported.
             use crate::xs::com::E_NOTIMPL;
             use crate::xs::failures::count_here as count;
             const VIEW: &str =
@@ -2842,15 +2842,19 @@ mod resources {
                 let resolve: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, u32, u32, *mut c_void, u64) =
                     call(l.as_raw(), "ResolveQueryData");
                 let timestamp = D3D12_QUERY_TYPE_TIMESTAMP.0 as u32;
+                let end: unsafe extern "system" fn(*mut c_void, *mut c_void, u32, u32) = call(l.as_raw(), "EndQuery");
                 // SAFETY: the methods' shapes, on our resources.
                 unsafe {
+                    end(l.as_raw(), queries.as_raw(), timestamp, 0);
+                    end(l.as_raw(), queries.as_raw(), timestamp, 1);
                     copy(l.as_raw(), &dst, 0, 0, 0, &src, std::ptr::null());
                     resolve(l.as_raw(), queries.as_raw(), timestamp, 0, 2, placed.as_raw(), boundary - 8);
                 }
             });
             let after = [VIEW, COPY, RESOLVE].map(|s| count(s, E_NOTIMPL));
             assert_eq!(after[0], before[0], "a buffer view across runs isn't mirrored");
-            assert!(before[1..].iter().zip(&after[1..]).all(|(b, a)| a > b), "each crossing failed by name: {before:?} -> {after:?}");
+            assert!(after[1] > before[1], "the texture crossing failed by name");
+            assert_eq!(after[2], before[2], "complete query results can cross runs");
             drop(placed);
             assert_eq!(b.lookup(at).srv, crate::xs::bindless::NONE);
         }
