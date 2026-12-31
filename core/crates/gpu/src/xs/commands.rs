@@ -902,17 +902,35 @@ unsafe extern "system" fn resolve_query_data<T: List>(
 ) {
     let (Some(h), Some(res)) = (query_heap(heap), resource(dst)) else { return };
     let Some(host) = host_query("ID3D12GraphicsCommandList::ResolveQueryData", kind) else { return };
-    let need = u64::from(count) * query_bytes(kind);
-    let pieces = res.pieces(dst_offset, need.max(1));
-    if pieces.len() > 1 {
+    if count == 0 {
+        return;
+    }
+    let stride = query_bytes(kind);
+    let need = u64::from(count) * stride;
+    if first.checked_add(count).is_none() || dst_offset.checked_add(need).is_none_or(|end| end > res.desc.Width) {
+        return;
+    }
+    let pieces = res.pieces(dst_offset, need);
+    if pieces.is_empty() {
+        return;
+    }
+    if pieces.iter().any(|(_, at, len)| at % 8 != 0 || len % stride != 0)
+        || pieces.iter().map(|(_, _, len)| len).sum::<u64>() != need
+    {
         failures::failed(E_NOTIMPL, "ID3D12GraphicsCommandList::ResolveQueryData (results across runs of title memory)", || {
             format!("buffer at {:#x}, offset {dst_offset:#x}, {need:#x} bytes", res.address)
         });
         return;
     }
-    let Some((d, d_at, _)) = pieces.into_iter().next() else { return };
-    // SAFETY: a live host query heap and buffer.
-    rec(p).record(|l| unsafe { l.ResolveQueryData(h, host, first, count, &d, d_at) });
+    let mut index = first;
+    rec(p).record(|l| {
+        for (d, at, len) in pieces {
+            let n = (len / stride) as u32;
+            // SAFETY: a live host query heap and buffer, with complete results in each run.
+            unsafe { l.ResolveQueryData(h, host, index, n, &d, at) };
+            index += n;
+        }
+    });
     rec(p).probe("ResolveQueryData");
 }
 
