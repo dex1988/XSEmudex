@@ -91,6 +91,72 @@ bool larpMoreBetterPackage(const QString& pkg)
         && !has(pkg, QStringLiteral("COPYRIGHT-GIMZZY.txt"));
 }
 
+// Leila's engine folder: the files its launcher (leila.exe too) writes into <its install>\engines\<build>\,
+// with an engine.txt whose first line is "leila"; XSEmu's package of them is that folder
+bool leilaEngine(const QString& dir) { return head(dir, QStringLiteral("engine.txt")).section(QLatin1Char('\n'), 0, 0).trimmed() == QLatin1String("leila"); }
+
+// The folder Leila's launcher names after a build in its engines\ and caches\ (paths.rs folder_name)
+QString leilaFolderName(const QString& build)
+{
+    QString name;
+    for (const QChar c : build.trimmed())
+        name += (c.unicode() < 128 && c.isLetterOrNumber()) || c == QLatin1Char('-') || c == QLatin1Char('_') || c == QLatin1Char('.') ? c.toLower() : QLatin1Char('_');
+    name.truncate(48);
+    while (name.startsWith(QLatin1Char('.')))
+        name.remove(0, 1);
+    while (name.endsWith(QLatin1Char('.')))
+        name.chop(1);
+    static const QRegularExpression reservedName(QStringLiteral("^(con|prn|aux|nul|com[1-9]|lpt[1-9])$"), QRegularExpression::CaseInsensitiveOption);
+    const bool reserved = reservedName.match(name.section(QLatin1Char('.'), 0, 0)).hasMatch();
+    if (!name.isEmpty() && !reserved && name == build)
+        return name;
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(build.toUtf8(), QCryptographicHash::Sha256).left(4).toHex());
+    return name.isEmpty() ? QStringLiteral("build-") + hash : reserved ? QStringLiteral("build-%1-%2").arg(name, hash) : name + QLatin1Char('-') + hash;
+}
+
+// Leila's launcher's safe_name: a build's name from a line of engine.txt
+QString leilaSafeName(const QString& line)
+{
+    QString out;
+    for (const QChar c : line)
+        out += (c.unicode() < 128 && c.isLetterOrNumber()) || c == QLatin1Char('-') || c == QLatin1Char('.') ? c : QLatin1Char('-');
+    return out;
+}
+
+// Leila's config.json in %APPDATA%\Leila: the install folder it keeps its engines, data and caches in
+// (installDir, else %LOCALAPPDATA%\Leila) and the game folder (gameDir)
+QJsonObject leilaConfig(const QString& appData)
+{
+    QFile f(QDir(appData).filePath(QStringLiteral("Leila/config.json")));
+    if (appData.isEmpty() || !f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.read(1 << 20)).object();
+}
+
+// A Windows path a program in a Wine prefix saved, as a path here: C: is the prefix's drive_c, Z: the host's root;
+// outside a prefix (driveC empty) it is left as it is
+QString hostPath(const QString& saved, const QString& driveC)
+{
+    const QString path = clean(QString(saved).replace(QLatin1Char('\\'), QLatin1Char('/')));
+    static const QRegularExpression drive(QStringLiteral("^([A-Za-z]):(/.*)?$"));
+    const auto m = drive.match(path);
+    if (driveC.isEmpty() || !m.hasMatch())
+        return path;
+    const QChar letter = m.captured(1).at(0).toUpper();
+    return letter == QLatin1Char('C') ? clean(driveC + m.captured(2)) : letter == QLatin1Char('Z') ? clean(QLatin1Char('/') + m.captured(2)) : QString();
+}
+
+QStringList leilaRoots(const QString& appData, const QString& localAppData, const QString& driveC)
+{
+    QStringList roots;
+    const QString named = hostPath(leilaConfig(appData).value(QStringLiteral("installDir")).toString(), driveC);
+    if (QDir::isAbsolutePath(named))
+        roots << named;
+    if (!localAppData.isEmpty())
+        roots << clean(QDir(localAppData).filePath(QStringLiteral("Leila")));
+    return roots;
+}
+
 // One "key = value" line's value in an ini or toml file (quotes and doubled backslashes undone); empty
 // when the file or the key is missing. A UTF-8 byte order mark (PowerShell's Set-Content writes one)
 // does not hide a key on the first line.
@@ -138,6 +204,8 @@ bool marked(const QString& id, const QString& pkg)
         return vodkaRdnaPackage(pkg);
     if (id == QLatin1String("jaxe"))
         return has(pkg, QStringLiteral("jaxe Launcher.cmd")) || has(pkg, QStringLiteral("jaxe.ps1"));
+    if (id == QLatin1String("leila"))
+        return leilaEngine(pkg);
     return false;
 }
 
@@ -207,13 +275,8 @@ void placeHome(Install& found, const Places& places)
         const QString shared = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("jaxe"));
         if (jaxeSharesData(found.folder) && isDir(QDir(shared).filePath(QStringLiteral("data"))))
             found.home = shared;
-        QString saved = clean(readSetting(QDir(found.folder).filePath(QStringLiteral("jaxe.ini")), QStringLiteral("CacheDir")).replace(QLatin1Char('\\'), QLatin1Char('/')));
-        // inside a Wine prefix its paths are Windows ones: C: is the prefix's drive_c, Z: the host's root
-        static const QRegularExpression drive(QStringLiteral("^([A-Za-z]):(/.*)?$"));
-        if (const auto m = drive.match(saved); prefix && m.hasMatch()) {
-            const QChar letter = m.captured(1).at(0).toUpper();
-            saved = letter == QLatin1Char('C') ? clean(prefix->driveC + m.captured(2)) : letter == QLatin1Char('Z') ? clean(QLatin1Char('/') + m.captured(2)) : QString();
-        }
+        // inside a Wine prefix its paths are Windows ones
+        const QString saved = hostPath(readSetting(QDir(found.folder).filePath(QStringLiteral("jaxe.ini")), QStringLiteral("CacheDir")), prefix ? prefix->driveC : QString());
         const QString cache = QDir::isAbsolutePath(saved) ? saved : localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("jaxe/cache"));
         if (isDir(cache) && pathKey(cache) != pathKey(QDir(found.home).filePath(QStringLiteral("cache"))))
             found.cache = clean(cache);
@@ -247,6 +310,23 @@ void placeHome(Install& found, const Places& places)
         // DARNER_HOME's default; its first start moves %LOCALAPPDATA%\victory there
         const QString darner = localAppData.isEmpty() ? QString() : QDir(localAppData).filePath(QStringLiteral("darner"));
         found.home = isDir(darner) ? darner : isDir(victory) ? victory : found.folder;
+    } else if (found.runnerId == QLatin1String("leila")) {
+        // its launcher's LEILA_DATA_DIR and LEILA_CACHE_DIR: data\ and caches\<build>\ in its install folder,
+        // the one above engines\<build>\ (an engine folder anywhere else keeps them beside it); the build is
+        // engine.txt's third line, else its second
+        const QString engines = clean(QFileInfo(found.folder).absolutePath());
+        if (QFileInfo(engines).fileName().compare(QLatin1String("engines"), Qt::CaseInsensitive) == 0) {
+            // and keeps the runtimes the engine reads (nvidia\, xess\, mfg-unlocker\) beside engines\, not in the
+            // engine folder where the catalog names them: it is copied into XSEmu, never used in place, and the
+            // copy is offered its pin again for the files the catalog fetches
+            found.program.clear();
+            found.home = clean(QFileInfo(engines).absolutePath());
+            const QStringList lines = head(found.folder, QStringLiteral("engine.txt")).split(QLatin1Char('\n'));
+            const QString build = lines.size() > 2 && !lines.at(2).trimmed().isEmpty() ? lines.at(2).trimmed() : lines.value(1).trimmed();
+            const QString cache = QDir(found.home).filePath(QStringLiteral("caches/") + leilaFolderName(leilaSafeName(build)));
+            if (!build.isEmpty() && isDir(cache))
+                found.cache = clean(cache);
+        }
     } else if (found.runnerId == QLatin1String("sandbar") || found.runnerId == QLatin1String("victory-lite") || found.runnerId == QLatin1String("xiaohu")) {
         // VICTORY_HOME's default, which every VIctory build shares
         if (isDir(victory))
@@ -555,7 +635,9 @@ std::optional<RunnerDetect::Install> RunnerDetect::identify(const QString& exe, 
 
     QList<const RunnerSpec*> candidates;
     for (const RunnerSpec* s : specs) {
-        if (detectable(s) && baseName(s->executable).compare(program.fileName(), Qt::CaseInsensitive) == 0)
+        // Leila's own launcher is a leila.exe too, with no engine folder around it
+        if (detectable(s) && baseName(s->executable).compare(program.fileName(), Qt::CaseInsensitive) == 0
+            && (s->id != QLatin1String("leila") || leilaEngine(dir)))
             candidates << s;
     }
     if (candidates.isEmpty())
@@ -606,6 +688,23 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
     const QStringList& skip = places.skip;
     QSet<QString> seenInstalls, seenGames, seenSaves, visited;
     const auto stopped = [&] { return cancel && cancel->load(); };
+    // a runner's program the scan came to: whether it is a package's
+    const auto consider = [&](const QString& exe) {
+        const auto found = identify(exe, places, specs);
+        if (!found)
+            return false;
+        if (seenInstalls.contains(pathKey(found->folder)))
+            return true;
+        seenInstalls.insert(pathKey(found->folder));
+        if (found->runnerId.isEmpty()) {
+            addSaves(r, seenSaves, QStringLiteral("An earlier XSEmu runner folder, %1").arg(QDir::toNativeSeparators(found->folder)), found->dataDir());
+            return true;
+        }
+        r.installs << *found;
+        for (const QString& configured : {configuredGame(found->folder), configuredGame(found->home)})
+            addGame(r, seenGames, configured);
+        return true;
+    };
     const auto walk = [&](const QString& root, int levels) {
         QList<QPair<QString, int>> stack{{clean(root), 0}};
         while (!stack.isEmpty()) {
@@ -626,22 +725,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
             }
             bool package = false;
             for (const QFileInfo& e : entries) {
-                if (!e.isFile() || !programs.contains(e.fileName().toLower()))
-                    continue;
-                const auto found = identify(e.absoluteFilePath(), places, specs);
-                if (!found)
-                    continue;
-                package = true;
-                if (seenInstalls.contains(pathKey(found->folder)))
-                    continue;
-                seenInstalls.insert(pathKey(found->folder));
-                if (found->runnerId.isEmpty()) {
-                    addSaves(r, seenSaves, QStringLiteral("An earlier XSEmu runner folder, %1").arg(QDir::toNativeSeparators(found->folder)), found->dataDir());
-                    continue;
-                }
-                r.installs << *found;
-                for (const QString& configured : {configuredGame(found->folder), configuredGame(found->home)})
-                    addGame(r, seenGames, configured);
+                if (e.isFile() && programs.contains(e.fileName().toLower()) && consider(e.absoluteFilePath()))
+                    package = true;
             }
             if (package || level >= levels)
                 continue;
@@ -658,6 +743,28 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
     for (const QString& root : places.drives) {
         if (isDir(root))
             walk(root, 2);
+    }
+    // Leila's engines live in its install folder, %LOCALAPPDATA%\Leila unless its config.json names another
+    // (in AppData, which the walk does not enter), on Windows and inside each Wine prefix
+    QList<Places::Prefix> leilaHomes{{QString(), places.appData, places.localAppData}};
+    leilaHomes << places.prefixes;
+    QStringList leilaInstalls;
+    for (const auto& [driveC, appData, localAppData] : std::as_const(leilaHomes)) {
+        if (stopped()) {
+            r.cancelled = true;
+            break;
+        }
+        for (const QString& root : leilaRoots(appData, localAppData, driveC)) {
+            if (leilaInstalls.contains(pathKey(root)))
+                continue;
+            leilaInstalls << pathKey(root);
+            for (const QFileInfo& engine : QDir(QDir(root).filePath(QStringLiteral("engines"))).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+                if (has(engine.filePath(), QStringLiteral("leila.exe")))
+                    consider(QDir(engine.filePath()).filePath(QStringLiteral("leila.exe")));
+            }
+            addSaves(r, seenSaves, QStringLiteral("Leila in %1").arg(QDir::toNativeSeparators(root)), QDir(root).filePath(QStringLiteral("data")));
+        }
+        addGame(r, seenGames, gameRoot(hostPath(leilaConfig(appData).value(QStringLiteral("gameDir")).toString(), driveC)));
     }
     if (r.cancelled)
         return r;
@@ -681,8 +788,8 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
         addSaves(r, seenSaves, QStringLiteral("larp's Linux saves in %1").arg(places.larpLinuxHome), QDir(places.larpLinuxHome).filePath(QStringLiteral("data")));
     if (!places.localAppData.isEmpty()) {
         // clancy: clancy.exe's own default when started without its launcher; larp: larp.exe's and
-        // vodka.exe's; jaxe: jaxe.exe's
-        for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe")}) {
+        // vodka.exe's; jaxe: jaxe.exe's; leila: Leila's engine's
+        for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe"), QStringLiteral("leila")}) {
             const QString home = QDir(places.localAppData).filePath(folder);
             addSaves(r, seenSaves, QStringLiteral("A runner's saves in %1").arg(QDir::toNativeSeparators(home)), QDir(home).filePath(QStringLiteral("data")));
         }
@@ -697,7 +804,7 @@ RunnerDetect::Result RunnerDetect::scan(const Places& places, const QList<const 
                  QDir(prefix.appData).filePath(QStringLiteral("app.vglalala.vodka-rdna/data")));
         addSaves(r, seenSaves, QStringLiteral("Tequila in %1").arg(QDir(prefix.appData).filePath(QStringLiteral("app.tequila.launcher"))),
                  QDir(prefix.appData).filePath(QStringLiteral("app.tequila.launcher/data")));
-        for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe")}) {
+        for (const QString& folder : {QStringLiteral("victory"), QStringLiteral("darner"), QStringLiteral("clancy"), QStringLiteral("larp"), QStringLiteral("jaxe"), QStringLiteral("leila")}) {
             const QString home = QDir(prefix.localAppData).filePath(folder);
             addSaves(r, seenSaves, QStringLiteral("A runner's saves in %1").arg(home), QDir(home).filePath(QStringLiteral("data")));
         }
