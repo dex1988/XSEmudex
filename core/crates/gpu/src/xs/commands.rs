@@ -835,6 +835,38 @@ unsafe extern "system" fn copy_texture_region<T: List>(
         rec(p).probe("CopyTextureRegion");
         return;
     }
+    // Read back a complete 2D subresource into row-aligned fragmented buffers.
+    // Restrict to single-plane, non-MSAA textures with matching mip dimensions.
+    if area.is_null() && x == 0 && y == 0 && z == 0
+        && let (Some(dl), Some(sl)) = unsafe { (dst.as_ref(), src.as_ref()) }
+        && sl.kind == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX.0 as u32
+        && let Some(sr) = resource(sl.resource)
+        && sr.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        && sr.desc.SampleDesc.Count == 1
+        && sr.desc.MipLevels > 0
+        && sl.footprint.Offset < u64::from(sr.desc.MipLevels) * u64::from(sr.desc.DepthOrArraySize)
+        && matches!(sr.desc.Format.0, 28 | 29 | 71 | 72 | 74 | 75 | 77 | 78 | 80 | 81 | 83 | 84 | 95 | 96 | 98 | 99)
+        && dl.footprint.Footprint.Format == sr.desc.Format
+        && {
+            let mip = (sl.footprint.Offset % u64::from(sr.desc.MipLevels)) as u32;
+            let width = sr.desc.Width.checked_shr(mip).unwrap_or(0).max(1);
+            let height = sr.desc.Height.checked_shr(mip).unwrap_or(0).max(1);
+            u64::from(dl.footprint.Footprint.Width) == width && dl.footprint.Footprint.Height == height
+        }
+        && let Some(strips) = texture_strips(dl)
+        && let Some(s) = location(src)
+    {
+        let width = dl.footprint.Footprint.Width;
+        rec(p).record_as(super::call_times::Kind::Copy, |l| {
+            for (strip, top, bottom) in &strips {
+                let region = D3D12_BOX { left: 0, top: *top, front: 0, right: width, bottom: *bottom, back: 1 };
+                // SAFETY: validated row strips and matching source mip dimensions.
+                unsafe { l.CopyTextureRegion(strip, 0, 0, 0, &s, Some(&region)) };
+            }
+        });
+        rec(p).probe("CopyTextureRegion");
+        return;
+    }
     let (Some(d), Some(s)) = (location(dst), location(src)) else { return };
     // SAFETY: live host resources; the title's box, or null.
     rec(p).record_as(super::call_times::Kind::Copy, |l| unsafe { l.CopyTextureRegion(&d, x, y, z, &s, (!area.is_null()).then_some(area)) });
