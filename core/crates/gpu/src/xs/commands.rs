@@ -715,7 +715,7 @@ fn footprint_bytes(f: &D3D12_SUBRESOURCE_FOOTPRINT) -> Option<u64> {
 
 /// Split a complete 2D buffer footprint into row-aligned host footprints.
 /// Validate every run before recording any copy.
-fn texture_strips(loc: &Location) -> Option<Vec<(ID3D12_TEXTURE_COPY_LOCATION, u32, u32)>> {
+fn texture_strips(loc: &Location) -> Option<Vec<(D3D12_TEXTURE_COPY_LOCATION, u32, u32)>> {
     if loc.kind != D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT.0 as u32 {
         return None;
     }
