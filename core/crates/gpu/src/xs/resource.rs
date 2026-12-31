@@ -684,6 +684,14 @@ impl Chunks {
                 ));
             }
             Some((s, offset)) => return self.window(device, bindless, s, offset, len, releases),
+            // A registered section must never fall back to opening its title view as an allocation.
+            // A range crossing its end, a gap or disordered mappings is not one heap.
+            None if !xsemu_memory::sections::within(address, len.max(1)).is_empty() => {
+                return Err(windows::core::Error::new(
+                    windows::core::HRESULT(E_INVALIDARG),
+                    "the requested range is not one contiguous section window",
+                ));
+            }
             None if let Some(base) = self.allocation_holding(address) => (Source::Allocation(base), 0, address - base),
             None => {
                 let mut info = MEMORY_BASIC_INFORMATION::default();
