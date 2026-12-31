@@ -64,17 +64,36 @@ fn buffer_copies(
     bytes: u64,
 ) -> Vec<(ID3D12Resource, u64, ID3D12Resource, u64, u64)> {
     let _scope = owner_scope(Owner::GpuObjects);
+    if bytes == 0 {
+        return Vec::new();
+    }
+    if dst_at.checked_add(bytes).is_none_or(|end| end > dst.desc.Width)
+        || src_at.checked_add(bytes).is_none_or(|end| end > src.desc.Width)
+    {
+        failures::failed(E_INVALIDARG, "buffer copy range", || format!("{bytes:#x} bytes at source {src_at:#x}, destination {dst_at:#x}"));
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let mut done = 0;
     for (d, d_off, d_len) in dst.pieces(dst_at, bytes) {
         let mut taken = 0;
         while taken < d_len {
-            let Some((s, s_off, s_len)) = src.pieces(src_at + done, d_len - taken).into_iter().next() else { return out };
+            let Some((s, s_off, s_len)) = src.pieces(src_at + done, d_len - taken).into_iter().next() else {
+                failures::failed(E_INVALIDARG, "buffer copy range", || format!("unmapped source at {:#x}", src_at + done));
+                return Vec::new();
+            };
             let n = s_len.min(d_len - taken);
+            if n == 0 {
+                return Vec::new();
+            }
             out.push((d.clone(), d_off + taken, s, s_off, n));
             taken += n;
             done += n;
         }
+    }
+    if done != bytes {
+        failures::failed(E_INVALIDARG, "buffer copy range", || format!("mapped {done:#x} of {bytes:#x} destination bytes"));
+        return Vec::new();
     }
     out
 }
