@@ -36,6 +36,39 @@ it is discontinued (see the notice above). No Core ships and every game runs wit
 in `crates/` and the VIctory-NVIDIA import in `core/`) were removed on 2026-12-02; git history keeps
 them (`987651c` is the last commit with both).
 
+## Core Revival — Changes by dex1988
+
+This fork continues experimental development of the discontinued native XSEmu Core.
+The original upstream project and its authors retain their credits. Revival work is
+focused on Windows x64 and general Xbox Series X|S compatibility.
+
+### Added and changed
+
+| Area | Changes |
+|---|---|
+| Windows CI | Enabled development-branch builds and manual workflow dispatch; replaced the blocked Rust setup action with direct rustup commands. |
+| GPU queries | Added query result resolves across complete mapped memory runs. |
+| GPU buffer transfers | Added range, overflow and mapped-memory coverage checks. |
+| GPU memory management | Prevented invalid section ranges from falling back to opening title mappings as GPU heaps; added cleanup diagnostics. |
+| Texture transfers | Added footprint bounds, overflow, alignment and mapped-length validation. |
+| Fragmented texture uploads | Added row-aligned 2D uploads across multiple mapped regions, including block-compressed row handling. |
+
+### Build status and roadmap
+
+Windows build #12 passed compilation and the existing CI test suite.
+The fragmented texture upload path still needs dedicated regression and real-game testing.
+Linux is not currently a revival development target.
+
+Future work includes more texture copy layouts, advanced asset streaming, shader and
+graphics API coverage, ray tracing and performance optimization. Large open-world
+games are a long-term goal; GTA VI compatibility is not established.
+
+- [Development branch](https://github.com/dex1988/XSEmudex/tree/dev/core-revival)
+- [Windows development builds](https://github.com/dex1988/XSEmudex/actions/workflows/core.yml)
+- [Build #12](https://github.com/dex1988/XSEmudex/actions/runs/53053913478)
+
+The development core is experimental and is not bundled with the upstream launcher.
+
 ## Get started
 
 1. Download and extract `XSEmuLauncher-windows.zip` from
@@ -85,7 +118,7 @@ python3 -m unittest discover -s scripts -p 'test_*.py'
 | Path | Contents |
 |---|---|
 | [`launcher/`](launcher/) | XSEmu Launcher, the Qt desktop app: library, runners, saves, settings, updates. |
-| `core/` | The discontinued XSEmu Core's code, unmaintained. |
+| `core/` | The original discontinued XSEmu Core and experimental revival work in this fork. |
 | [`docs/`](docs/) | The launcher protocol and the save formats. |
 | [`scripts/`](scripts/) | Release packaging, runner pinning, the PR check. |
 | [`tools/sgdb-proxy/`](tools/sgdb-proxy/) | The SteamGridDB proxy the launcher's cover art goes through. |
