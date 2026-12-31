@@ -4594,7 +4594,14 @@ mod device_family {
         sections::remove(base, total);
         // SAFETY: our view and section, no longer used.
         unsafe {
-            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void }).unwrap();
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            let queried = VirtualQuery(Some(base as *const c_void), &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>());
+            UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: base as *mut c_void }).unwrap_or_else(|e| {
+                panic!(
+                    "section unmap failed: {e}; base={base:#x}, total={total:#x}, query={queried}, allocation={:?}, region={:?}, size={:#x}, state={:?}, type={:?}",
+                    info.AllocationBase, info.BaseAddress, info.RegionSize, info.State, info.Type
+                )
+            });
             CloseHandle(section).unwrap();
         }
     }
