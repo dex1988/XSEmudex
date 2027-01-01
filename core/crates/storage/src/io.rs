@@ -39,6 +39,8 @@ use crate::{bcpack, inflate};
 
 /// Reads started and not yet finished, at most.
 const MAX_IN_FLIGHT: usize = 64;
+/// Estimated active streaming bytes, excluding title-owned memory and retained caches.
+const STREAMING_BUDGET: u64 = 256 * 1024 * 1024;
 /// Issuing threads. Starting a read costs some microseconds of their time, which one thread spends
 /// one request after another, so a burst of thousands waits for it.
 const ISSUERS: usize = 4;
@@ -200,6 +202,7 @@ struct Waiting {
     /// BCPack jobs started and not finished, at most `MAX_IN_FLIGHT`: their reads may wait for
     /// the tables after they leave the flight.
     unpacking: usize,
+    active_bytes: u64,
 }
 
 static ENGINE: OnceLock<Option<&'static Engine>> = OnceLock::new();
@@ -213,7 +216,7 @@ fn engine() -> Option<&'static Engine> {
         let port = unsafe { CreateIoCompletionPort(HANDLE(-1isize as *mut c_void), None, 0, workers() as u32) }.ok()?;
         let engine: &'static Engine = Box::leak(Box::new(Engine {
             port: port.0 as usize,
-            waiting: Mutex::new(Waiting { by_priority: Default::default(), in_flight: 0, unpacking: 0 }),
+            waiting: Mutex::new(Waiting { by_priority: Default::default(), in_flight: 0, unpacking: 0, active_bytes: 0 }),
             wake: Condvar::new(),
         }));
         for i in 0..ISSUERS {
@@ -291,8 +294,10 @@ fn issue(engine: &'static Engine) {
         };
         stats::COUNTERS.started();
         let unpacks = unpacks(&job.plan);
+        let charge = streaming_charge(&job.plan);
         if begin(engine, job).is_err() {
             settle(engine);
+            release_streaming(engine, charge);
             if unpacks {
                 unpacked(engine);
             }
@@ -300,17 +305,37 @@ fn issue(engine: &'static Engine) {
     }
 }
 
-/// The next job by priority; a BCPack one only while fewer than `MAX_IN_FLIGHT` are unpacking.
+/// Conservative estimate of temporary bytes for a request, including possible retry output.
+fn streaming_charge(plan: &Plan) -> u64 {
+    let intermediate = match plan.transform {
+        Transform::ZlibBcpack { intermediate, .. } => u64::from(intermediate),
+        _ => 0,
+    };
+    u64::from(plan.source_size) + u64::from(plan.destination_size) + intermediate + 8192
+}
+
+fn fits_streaming(active: u64, charge: u64) -> bool {
+    active == 0 || active.saturating_add(charge) <= STREAMING_BUDGET
+}
+
+/// The next eligible job by priority. A single oversized job may run alone.
 fn next(w: &mut Waiting) -> Option<Job> {
     let room = w.unpacking < MAX_IN_FLIGHT;
+    let active = w.active_bytes;
     let job = w.by_priority.iter_mut().rev().find_map(|q| {
-        let at = q.iter().position(|j| room || !unpacks(&j.plan))?;
+        let at = q.iter().position(|j| (room || !unpacks(&j.plan)) && fits_streaming(active, streaming_charge(&j.plan)))?;
         q.remove(at)
     })?;
+    w.active_bytes += streaming_charge(&job.plan);
     if unpacks(&job.plan) {
         w.unpacking += 1;
     }
     Some(job)
+}
+
+fn release_streaming(engine: &Engine, charge: u64) {
+    engine.waiting.lock().unwrap_or_else(|e| e.into_inner()).active_bytes -= charge;
+    engine.wake.notify_all();
 }
 
 fn unpacks(plan: &Plan) -> bool {
@@ -426,15 +451,18 @@ fn complete(engine: &'static Engine) {
             f.read_done();
         }
         settle(engine);
+        let charge = streaming_charge(&job.plan);
         let landed = Landed { staging, head, key, bytes, failed };
         if unpacks(&job.plan) {
             bcpack::when_ready(Box::new(move || {
                 done(job, landed);
+                release_streaming(engine, charge);
                 unpacked(engine);
             }));
             continue;
         }
         done(job, landed);
+        release_streaming(engine, charge);
     }
 }
 
@@ -929,6 +957,15 @@ mod tests {
             // SAFETY: the reservation `new` made.
             unsafe { VirtualFree(self.0 as *mut c_void, 0, MEM_RELEASE) }.unwrap();
         }
+    }
+
+    #[test]
+    fn streaming_budget_allows_one_oversized_job_without_overcommitting() {
+        assert!(fits_streaming(0, STREAMING_BUDGET + 1));
+        assert!(!fits_streaming(1, STREAMING_BUDGET));
+        assert!(fits_streaming(STREAMING_BUDGET - 1, 1));
+        assert!(!fits_streaming(STREAMING_BUDGET, 1));
+        assert!(!fits_streaming(u64::MAX, 1));
     }
 
     #[test]
