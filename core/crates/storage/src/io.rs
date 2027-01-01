@@ -41,17 +41,27 @@ use crate::{bcpack, inflate};
 const MAX_IN_FLIGHT: usize = 64;
 /// Estimated active streaming bytes, excluding title-owned memory and retained caches.
 const STREAMING_BUDGET: u64 = 256 * 1024 * 1024;
+
+fn configured(name: &str, default: usize, min: usize, max: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok()).map_or(default, |v| v.clamp(min, max))
+}
+
+fn streaming_budget() -> u64 {
+    static BUDGET: OnceLock<u64> = OnceLock::new();
+    *BUDGET.get_or_init(|| configured("XSEMU_STORAGE_BUDGET_MIB", (STREAMING_BUDGET / (1024 * 1024)) as usize, 32, 2048) as u64 * 1024 * 1024)
+}
 /// Issuing threads. Starting a read costs some microseconds of their time, which one thread spends
 /// one request after another, so a burst of thousands waits for it.
 const ISSUERS: usize = 4;
-/// Completion threads, which also inflate and unpack: every logical processor but two, at least two.
+/// Completion threads, which also inflate and unpack: reserve CPU capacity for title and graphics work.
 /// A burst of small zlib requests is bound by their inflating, and they wait when there is none.
 fn workers() -> usize {
-    workers_for(std::thread::available_parallelism().map_or(2, |n| n.get()))
+    let logical = std::thread::available_parallelism().map_or(2, |n| n.get());
+    configured("XSEMU_STORAGE_WORKERS", workers_for(logical), 2, logical.max(2))
 }
 
 fn workers_for(logical: usize) -> usize {
-    logical.saturating_sub(2).max(2)
+    logical.saturating_sub(2).clamp(2, 8)
 }
 /// The completion key of a file read; a memory source's packet carries `MEMORY`.
 const FILE: usize = 1;
@@ -219,7 +229,8 @@ fn engine() -> Option<&'static Engine> {
             waiting: Mutex::new(Waiting { by_priority: Default::default(), in_flight: 0, unpacking: 0, active_bytes: 0 }),
             wake: Condvar::new(),
         }));
-        for i in 0..ISSUERS {
+        let issuers = configured("XSEMU_STORAGE_ISSUERS", ISSUERS, 1, 8);
+        for i in 0..issuers {
             spawn(&format!("storage.io.issue.{i}"), Role::Io, move || issue(engine)).ok()?;
         }
         for i in 0..workers() {
@@ -314,8 +325,8 @@ fn streaming_charge(plan: &Plan) -> u64 {
     u64::from(plan.source_size) + u64::from(plan.destination_size) + intermediate + 8192
 }
 
-fn fits_streaming(active: u64, charge: u64) -> bool {
-    active == 0 || active.saturating_add(charge) <= STREAMING_BUDGET
+fn fits_streaming(active: u64, charge: u64, budget: u64) -> bool {
+    active == 0 || active.checked_add(charge).is_some_and(|total| total <= budget)
 }
 
 /// The next eligible job by priority. A single oversized job may run alone.
@@ -323,7 +334,7 @@ fn next(w: &mut Waiting) -> Option<Job> {
     let room = w.unpacking < MAX_IN_FLIGHT;
     let active = w.active_bytes;
     let job = w.by_priority.iter_mut().rev().find_map(|q| {
-        let at = q.iter().position(|j| (room || !unpacks(&j.plan)) && fits_streaming(active, streaming_charge(&j.plan)))?;
+        let at = q.iter().position(|j| (room || !unpacks(&j.plan)) && fits_streaming(active, streaming_charge(&j.plan), streaming_budget()))?;
         q.remove(at)
     })?;
     w.active_bytes += streaming_charge(&job.plan);
@@ -961,11 +972,11 @@ mod tests {
 
     #[test]
     fn streaming_budget_allows_one_oversized_job_without_overcommitting() {
-        assert!(fits_streaming(0, STREAMING_BUDGET + 1));
-        assert!(!fits_streaming(1, STREAMING_BUDGET));
-        assert!(fits_streaming(STREAMING_BUDGET - 1, 1));
-        assert!(!fits_streaming(STREAMING_BUDGET, 1));
-        assert!(!fits_streaming(u64::MAX, 1));
+        assert!(fits_streaming(0, STREAMING_BUDGET + 1, STREAMING_BUDGET));
+        assert!(!fits_streaming(1, STREAMING_BUDGET, STREAMING_BUDGET));
+        assert!(fits_streaming(STREAMING_BUDGET - 1, 1, STREAMING_BUDGET));
+        assert!(!fits_streaming(STREAMING_BUDGET, 1, STREAMING_BUDGET));
+        assert!(!fits_streaming(u64::MAX, 1, STREAMING_BUDGET));
     }
 
     #[test]
@@ -983,9 +994,9 @@ mod tests {
     }
 
     #[test]
-    fn every_logical_processor_but_two_completes_reads_and_never_fewer_than_two() {
+    fn completion_workers_reserve_cpu_capacity_and_are_bounded() {
         let counts: Vec<usize> = [0, 1, 2, 3, 4, 8, 24].into_iter().map(workers_for).collect();
-        assert_eq!(counts, [2, 2, 2, 2, 2, 6, 22]);
+        assert_eq!(counts, [2, 2, 2, 2, 2, 6, 8]);
     }
 
     fn rw(p: u32) -> bool {
