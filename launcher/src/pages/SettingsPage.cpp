@@ -56,7 +56,7 @@ QWidget* xboxAccountPage(const QString& settingsFile)
         "These experimental projects do not provide Xbox Live or cloud access through an emulated console."), Label::Style::Caption);
     engineNote->setWordWrap(true);
     layout->addWidget(engineNote);
-    const auto addEngine = [page, layout, settingsFile](const QString& caption, const QString& executable) {
+    const auto addEngine = [page, layout, settingsFile](const QString& caption, const QString& executable, bool acceptsTitle) {
         const auto key = QStringLiteral("externalEngines/") + executable;
         auto* status = new Label({}, Label::Style::Caption);
         status->setWordWrap(true);
@@ -68,6 +68,11 @@ QWidget* xboxAccountPage(const QString& settingsFile)
         controls->addWidget(launch);
         controls->addWidget(browse);
         controls->addWidget(clear);
+        auto* openTitle = new QPushButton(QStringLiteral("Open game"), page);
+        if (acceptsTitle)
+            controls->addWidget(openTitle);
+        else
+            openTitle->hide();
         layout->addLayout(controls);
         const auto valid = [](const QString& path) {
             const QFileInfo file(path);
@@ -80,10 +85,11 @@ QWidget* xboxAccountPage(const QString& settingsFile)
                 return valid(saved) ? saved : QString{};
             return QStandardPaths::findExecutable(executable);
         };
-        const auto refresh = [status, launch, resolve] {
+        const auto refresh = [status, launch, openTitle, resolve] {
             const auto path = resolve();
             status->setText(path.isEmpty() ? QStringLiteral("Not configured") : path);
             launch->setEnabled(!path.isEmpty());
+            openTitle->setEnabled(!path.isEmpty());
         };
         QObject::connect(browse, &QPushButton::clicked, page, [page, settingsFile, key, valid, resolve, refresh] {
             const auto path = QFileDialog::getOpenFileName(page, QStringLiteral("Select trusted engine executable"),
@@ -107,12 +113,28 @@ QWidget* xboxAccountPage(const QString& settingsFile)
                 QMessageBox::warning(page, QStringLiteral("Engine launch failed"), QStringLiteral("Check the configured executable."));
             refresh();
         });
+        QObject::connect(openTitle, &QPushButton::clicked, page, [page, resolve, refresh] {
+            const auto title = QFileDialog::getExistingDirectory(page, QStringLiteral("Select trusted unpacked Xbox game folder"));
+            if (title.isEmpty())
+                return;
+            if (!QFileInfo::exists(title + QStringLiteral("/MicrosoftGame.config")) &&
+                !QFileInfo::exists(title + QStringLiteral("/AppxManifest.xml"))) {
+                QMessageBox::warning(page, QStringLiteral("Game folder not recognized"), QStringLiteral("Select a folder containing MicrosoftGame.config or AppxManifest.xml."));
+                return;
+            }
+            if (QMessageBox::question(page, QStringLiteral("Launch external game"), QStringLiteral("XValkyrie executes title code without a sandbox. Only continue with trusted, authorized game files.")) != QMessageBox::Yes)
+                return;
+            const QFileInfo file(resolve());
+            if (!file.isFile() || !QProcess::startDetached(file.absoluteFilePath(), QStringList{title}, file.absolutePath()))
+                QMessageBox::warning(page, QStringLiteral("Engine launch failed"), QStringLiteral("Check the configured executable."));
+            refresh();
+        });
         refresh();
     };
     addLink(QStringLiteral("Get xone-native"), QStringLiteral("https://github.com/fabegalo/xone-native/releases"));
-    addEngine(QStringLiteral("Launch xone-native dashboard tool"), QStringLiteral("xone-launcher.exe"));
+    addEngine(QStringLiteral("Launch xone-native dashboard tool"), QStringLiteral("xone-launcher.exe"), false);
     addLink(QStringLiteral("Get XValkyrie"), QStringLiteral("https://github.com/sammwyy/xvalkyrie"));
-    addEngine(QStringLiteral("Launch XValkyrie"), QStringLiteral("xvalkyrie.exe"));
+    addEngine(QStringLiteral("Launch XValkyrie"), QStringLiteral("xvalkyrie.exe"), true);
     layout->addStretch();
     return page;
 }
