@@ -33,6 +33,10 @@
 #include <QHBoxLayout>
 #include <QLinearGradient>
 #include <QMenu>
+#include <QMessageBox>
+#include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -631,7 +635,39 @@ GameDetailsPage::GameDetailsPage(Services& services, QWidget* parent)
         QAction* share = menu.addAction(QStringLiteral("Share settings..."));
         QAction* paste = menu.addAction(QStringLiteral("Paste settings code\tCtrl+Shift+V"));
         QAction* importFile = menu.addAction(QStringLiteral("Import settings file..."));
+#ifdef Q_OS_WIN
+        menu.addSeparator();
+        QAction* externalPlay = menu.addAction(QStringLiteral("Play with XValkyrie"));
+        externalPlay->setEnabled(m_game.isValid() && m_s.gate.isFree());
+#endif
         QAction* chosen = menu.exec(m_more->mapToGlobal(QPoint(0, m_more->height() + 4)));
+#ifdef Q_OS_WIN
+        if (chosen == externalPlay) {
+            if (!m_s.gate.isFree())
+                return;
+            QSettings settings(m_s.settings.fileName(), QSettings::IniFormat);
+            auto executable = settings.value(QStringLiteral("externalEngines/xvalkyrie.exe")).toString();
+            if (executable.isEmpty())
+                executable = QStandardPaths::findExecutable(QStringLiteral("xvalkyrie.exe"));
+            const QFileInfo program(executable);
+            const QDir title(m_game.folder);
+            if (!program.isFile() || program.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) != 0) {
+                QMessageBox::warning(this, QStringLiteral("XValkyrie not configured"), QStringLiteral("Configure the executable in Settings > Xbox account."));
+                return;
+            }
+            if (!title.exists() || (!title.exists(QStringLiteral("MicrosoftGame.config")) && !title.exists(QStringLiteral("AppxManifest.xml")))) {
+                QMessageBox::warning(this, QStringLiteral("Unsupported game folder"), QStringLiteral("An unpacked title with a supported manifest is required."));
+                return;
+            }
+            if (QMessageBox::question(this, QStringLiteral("External engine"), QStringLiteral("XValkyrie runs trusted title code without a sandbox. This separate session is not tracked by XSEmudex. Continue?")) != QMessageBox::Yes)
+                return;
+            if (!m_s.gate.isFree())
+                return;
+            if (!QProcess::startDetached(program.absoluteFilePath(), QStringList{title.absolutePath()}, program.absolutePath()))
+                QMessageBox::warning(this, QStringLiteral("Launch failed"), QStringLiteral("Could not start XValkyrie."));
+            return;
+        }
+#endif
         if (chosen == share)
             SettingsShare::openForGame(window(), m_s, m_game.titleId());
         else if (chosen == paste)
