@@ -57,9 +57,13 @@ focused on Windows x64 and general Xbox Series X|S compatibility.
 
 The Windows launcher development branch adds an Xbox account settings entry with links to official Microsoft and Xbox services. It does not authenticate inside the launcher, retrieve entitlements or download console packages. Those features require registered application credentials and supported distribution APIs.
 
+### External engines and cloud access
+
+Windows Settings → Xbox account provides official Xbox Cloud Gaming access and optional external launch controls for xone-native and XValkyrie. Executable paths can be configured and remembered, or discovered on PATH. Engines are installed separately; their game-launch contracts and online compatibility are not validated. No console system files or third-party binaries are bundled.
+
 ### Build status and roadmap
 
-Windows build #12 passed compilation and the existing CI test suite.
+Windows core build #17 passed compilation and the existing CI test suite. Launcher changes await separate validation.
 The fragmented texture upload path still needs dedicated regression and real-game testing.
 Linux is not currently a revival development target.
 
@@ -69,7 +73,7 @@ games are a long-term goal; GTA VI compatibility is not established.
 
 - [Development branch](https://github.com/dex1988/XSEmudex/tree/dev/core-revival)
 - [Windows development builds](https://github.com/dex1988/XSEmudex/actions/workflows/core.yml)
-- [Build #12](https://github.com/dex1988/XSEmudex/actions/runs/53053913478)
+- [Build #17](https://github.com/dex1988/XSEmudex/actions/runs/53061997296)
 
 The development core is experimental and is not bundled with the upstream launcher.
 

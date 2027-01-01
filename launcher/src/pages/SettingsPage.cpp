@@ -14,6 +14,8 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QPushButton>
 #include <QUrl>
 #include <QButtonGroup>
@@ -27,7 +29,7 @@ namespace {
 
 // The sub-navigation column with its hairline on the right.
 #ifdef Q_OS_WIN
-QWidget* xboxAccountPage()
+QWidget* xboxAccountPage(const QString& settingsFile)
 {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
@@ -54,20 +56,58 @@ QWidget* xboxAccountPage()
         "These experimental projects do not provide Xbox Live or cloud access through an emulated console."), Label::Style::Caption);
     engineNote->setWordWrap(true);
     layout->addWidget(engineNote);
-    const auto addEngine = [page, layout](const QString& caption, const QString& executable) {
-        auto* button = new QPushButton(caption, page);
-        QObject::connect(button, &QPushButton::clicked, page, [page, executable] {
-            const auto path = QFileDialog::getOpenFileName(page, QStringLiteral("Select trusted engine executable"),
-                QString(), QStringLiteral("Windows executable (*.exe)"));
-            if (path.isEmpty())
-                return;
+    const auto addEngine = [page, layout, settingsFile](const QString& caption, const QString& executable) {
+        const auto key = QStringLiteral("externalEngines/") + executable;
+        auto* status = new Label({}, Label::Style::Caption);
+        status->setWordWrap(true);
+        layout->addWidget(status);
+        auto* controls = new QHBoxLayout;
+        auto* launch = new QPushButton(caption, page);
+        auto* browse = new QPushButton(QStringLiteral("Configure"), page);
+        auto* clear = new QPushButton(QStringLiteral("Forget path"), page);
+        controls->addWidget(launch);
+        controls->addWidget(browse);
+        controls->addWidget(clear);
+        layout->addLayout(controls);
+        const auto valid = [](const QString& path) {
             const QFileInfo file(path);
-            if (file.fileName().compare(executable, Qt::CaseInsensitive) != 0 ||
-                !QProcess::startDetached(file.absoluteFilePath(), QStringList{}, file.absolutePath()))
-                QMessageBox::warning(page, QStringLiteral("Engine launch failed"),
-                    QStringLiteral("Select the expected executable: ") + executable);
+            return file.isFile() && file.suffix().compare(QStringLiteral("exe"), Qt::CaseInsensitive) == 0;
+        };
+        const auto resolve = [settingsFile, key, executable, valid] {
+            QSettings settings(settingsFile, QSettings::IniFormat);
+            const auto saved = settings.value(key).toString();
+            if (!saved.isEmpty())
+                return valid(saved) ? saved : QString{};
+            return QStandardPaths::findExecutable(executable);
+        };
+        const auto refresh = [status, launch, resolve] {
+            const auto path = resolve();
+            status->setText(path.isEmpty() ? QStringLiteral("Not configured") : path);
+            launch->setEnabled(!path.isEmpty());
+        };
+        QObject::connect(browse, &QPushButton::clicked, page, [page, settingsFile, key, valid, resolve, refresh] {
+            const auto path = QFileDialog::getOpenFileName(page, QStringLiteral("Select trusted engine executable"),
+                resolve(), QStringLiteral("Windows executable (*.exe)"));
+            if (!valid(path))
+                return;
+            QSettings settings(settingsFile, QSettings::IniFormat);
+            settings.setValue(key, QFileInfo(path).absoluteFilePath());
+            settings.sync();
+            refresh();
         });
-        layout->addWidget(button);
+        QObject::connect(clear, &QPushButton::clicked, page, [settingsFile, key, refresh] {
+            QSettings settings(settingsFile, QSettings::IniFormat);
+            settings.remove(key);
+            settings.sync();
+            refresh();
+        });
+        QObject::connect(launch, &QPushButton::clicked, page, [page, resolve, refresh] {
+            const QFileInfo file(resolve());
+            if (!file.isFile() || !QProcess::startDetached(file.absoluteFilePath(), QStringList{}, file.absolutePath()))
+                QMessageBox::warning(page, QStringLiteral("Engine launch failed"), QStringLiteral("Check the configured executable."));
+            refresh();
+        });
+        refresh();
     };
     addLink(QStringLiteral("Get xone-native"), QStringLiteral("https://github.com/fabegalo/xone-native/releases"));
     addEngine(QStringLiteral("Launch xone-native dashboard tool"), QStringLiteral("xone-launcher.exe"));
@@ -168,7 +208,7 @@ SettingsPage::SettingsPage(Services& services, QWidget* parent)
     pages << SettingsSections::linuxCompat(services);
 #endif
 #ifdef Q_OS_WIN
-    pages << xboxAccountPage();
+    pages << xboxAccountPage(services.settings.fileName());
 #endif
     for (QWidget* page : pages) {
         auto* scroll = new QScrollArea;
