@@ -10,6 +10,10 @@
 
 #include <QAbstractButton>
 #include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
 #include <QUrl>
 #include <QButtonGroup>
@@ -44,6 +48,31 @@ QWidget* xboxAccountPage()
     addLink(QStringLiteral("Manage Microsoft account"), QStringLiteral("https://account.microsoft.com/"));
     addLink(QStringLiteral("Open Xbox profile"), QStringLiteral("https://www.xbox.com/"));
     addLink(QStringLiteral("Open official PC game library"), QStringLiteral("ms-xbox:"));
+    addLink(QStringLiteral("Open Xbox Cloud Gaming"), QStringLiteral("https://www.xbox.com/play"));
+    layout->addWidget(new Label(QStringLiteral("External Xbox engines"), Label::Style::Title));
+    auto* engineNote = new Label(QStringLiteral("Launch a trusted, separately installed engine. "
+        "These experimental projects do not provide Xbox Live or cloud access through an emulated console."), Label::Style::Caption);
+    engineNote->setWordWrap(true);
+    layout->addWidget(engineNote);
+    const auto addEngine = [page, layout](const QString& caption, const QString& executable) {
+        auto* button = new QPushButton(caption, page);
+        QObject::connect(button, &QPushButton::clicked, page, [page, executable] {
+            const auto path = QFileDialog::getOpenFileName(page, QStringLiteral("Select trusted engine executable"),
+                QString(), QStringLiteral("Windows executable (*.exe)"));
+            if (path.isEmpty())
+                return;
+            const QFileInfo file(path);
+            if (file.fileName().compare(executable, Qt::CaseInsensitive) != 0 ||
+                !QProcess::startDetached(file.absoluteFilePath(), QStringList{}, file.absolutePath()))
+                QMessageBox::warning(page, QStringLiteral("Engine launch failed"),
+                    QStringLiteral("Select the expected executable: ") + executable);
+        });
+        layout->addWidget(button);
+    };
+    addLink(QStringLiteral("Get xone-native"), QStringLiteral("https://github.com/fabegalo/xone-native/releases"));
+    addEngine(QStringLiteral("Launch xone-native dashboard tool"), QStringLiteral("xone-launcher.exe"));
+    addLink(QStringLiteral("Get XValkyrie"), QStringLiteral("https://github.com/sammwyy/xvalkyrie"));
+    addEngine(QStringLiteral("Launch XValkyrie"), QStringLiteral("xvalkyrie.exe"));
     layout->addStretch();
     return page;
 }
