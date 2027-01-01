@@ -53,6 +53,10 @@ focused on Windows x64 and general Xbox Series X|S compatibility.
 | Texture transfers | Added footprint bounds, overflow, alignment and mapped-length validation. |
 | Fragmented texture uploads | Added row-aligned 2D uploads across multiple mapped regions, including block-compressed row handling. |
 
+### Xbox account integration (planned)
+
+The Windows launcher development branch adds an Xbox account settings entry with links to official Microsoft and Xbox services. It does not authenticate inside the launcher, retrieve entitlements or download console packages. Those features require registered application credentials and supported distribution APIs.
+
 ### Build status and roadmap
 
 Windows build #12 passed compilation and the existing CI test suite.

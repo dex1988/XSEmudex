@@ -9,6 +9,9 @@
 #include "widgets/Text.h"
 
 #include <QAbstractButton>
+#include <QDesktopServices>
+#include <QPushButton>
+#include <QUrl>
 #include <QButtonGroup>
 #include <QHBoxLayout>
 #include <QPainter>
@@ -19,6 +22,33 @@
 namespace {
 
 // The sub-navigation column with its hairline on the right.
+#ifdef Q_OS_WIN
+QWidget* xboxAccountPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(24, 24, 24, 24);
+    layout->addWidget(new Label(QStringLiteral("Xbox account"), Label::Style::Title));
+    auto* note = new Label(QStringLiteral("Manage your Microsoft account and Xbox library using official services. "
+        "In-launcher authentication and console game installation are not available yet."), Label::Style::Caption);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    const auto addLink = [page, layout](const QString& caption, const QString& url) {
+        auto* button = new QPushButton(caption, page);
+        QObject::connect(button, &QPushButton::clicked, page, [page, url] {
+            if (!QDesktopServices::openUrl(QUrl(url)))
+                page->setToolTip(QStringLiteral("Could not open the official service."));
+        });
+        layout->addWidget(button);
+    };
+    addLink(QStringLiteral("Manage Microsoft account"), QStringLiteral("https://account.microsoft.com/"));
+    addLink(QStringLiteral("Open Xbox profile"), QStringLiteral("https://www.xbox.com/"));
+    addLink(QStringLiteral("Open official PC game library"), QStringLiteral("ms-xbox:"));
+    layout->addStretch();
+    return page;
+}
+#endif
+
 class SubNav : public QWidget {
 public:
     SubNav()
@@ -60,6 +90,9 @@ SettingsPage::SettingsPage(Services& services, QWidget* parent)
 #ifdef Q_OS_LINUX
     names << QStringLiteral("Linux");
 #endif
+#ifdef Q_OS_WIN
+    names << QStringLiteral("Xbox account");
+#endif
     for (int i = 0; i < names.size(); ++i) {
         auto* item = new NavItem(names[i], SettingsKit::sectionIcon(names[i]));
         item->setTextSize(13);
@@ -74,6 +107,9 @@ SettingsPage::SettingsPage(Services& services, QWidget* parent)
         {QStringLiteral("Emulation"), {Section::Shaders, Section::RunProfile, Section::Network, Section::Linux}},
 #else
         {QStringLiteral("Emulation"), {Section::Shaders, Section::RunProfile, Section::Network}},
+#endif
+#ifdef Q_OS_WIN
+        {QStringLiteral("Account"), {Section::XboxAccount}},
 #endif
         {QStringLiteral("Launcher"), {Section::GameFolders, Section::Saves, Section::Logs, Section::Updates, Section::About}},
     };
@@ -101,6 +137,9 @@ SettingsPage::SettingsPage(Services& services, QWidget* parent)
     };
 #ifdef Q_OS_LINUX
     pages << SettingsSections::linuxCompat(services);
+#endif
+#ifdef Q_OS_WIN
+    pages << xboxAccountPage();
 #endif
     for (QWidget* page : pages) {
         auto* scroll = new QScrollArea;
