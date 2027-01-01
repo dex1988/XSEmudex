@@ -67,9 +67,13 @@ impl Plan {
     /// The read of `size` bytes at `offset` for this plan through a file read in whole `unit`s (a
     /// power of two); `None` when the units take it past 4 GiB.
     pub fn file_read(&self, offset: u64, unit: u64) -> Option<FileRead> {
+        if !unit.is_power_of_two() {
+            return None;
+        }
         let start = offset & !(unit - 1);
         let head = offset - start;
-        let len = (head + u64::from(self.source_size)).next_multiple_of(unit);
+        let len = head.checked_add(u64::from(self.source_size))?.checked_next_multiple_of(unit)?;
+        start.checked_add(len)?;
         let on_units = |v: u64| v.is_multiple_of(unit);
         let direct = self.transform == Transform::Copy
             && head == 0

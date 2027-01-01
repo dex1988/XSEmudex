@@ -540,20 +540,20 @@ fn done(mut job: Job, landed: Landed) {
         }
         Transform::Bcpack { mode } => unpack(mode, source, dst),
         Transform::ZlibBcpack { mode, intermediate } => {
-            let _scope = owner_scope(Owner::Storage);
-            let mut packed = Vec::new();
-            if packed.try_reserve_exact(intermediate as usize).is_err() {
-                return failed(job, Failure::new(E_OUTOFMEMORY, Why::Intermediate), read);
-            }
-            packed.resize(intermediate as usize, 0);
-            stats::COUNTERS.inflated.fetch_add(1, Ordering::Relaxed);
-            match timed_inflate(source, &mut packed) {
-                Ok(n) if n == packed.len() => unpack(mode, &packed, dst),
-                Ok(_) => Err(error::INVALID_INTERMEDIATE_SIZE),
-                Err(hr) => {
-                    stats::COUNTERS.inflate_failures.fetch_add(1, Ordering::Relaxed);
-                    Err(hr)
+            let result = inflate::with_scratch(intermediate as usize, |packed| {
+                stats::COUNTERS.inflated.fetch_add(1, Ordering::Relaxed);
+                match timed_inflate(source, packed) {
+                    Ok(n) if n == packed.len() => unpack(mode, packed, dst),
+                    Ok(_) => Err(error::INVALID_INTERMEDIATE_SIZE),
+                    Err(hr) => {
+                        stats::COUNTERS.inflate_failures.fetch_add(1, Ordering::Relaxed);
+                        Err(hr)
+                    }
                 }
+            });
+            match result {
+                Some(result) => result,
+                None => return failed(job, Failure::new(E_OUTOFMEMORY, Why::Intermediate), read),
             }
         }
         Transform::Copy if key == MEMORY || staged => {

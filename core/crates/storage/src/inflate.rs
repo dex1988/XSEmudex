@@ -104,22 +104,43 @@ impl std::fmt::Display for Differed {
     }
 }
 
+// Each decoding thread retains at most 1 MiB of temporary output. Larger requests
+// use a temporary allocation that is released immediately after decoding.
+pub(crate) fn with_scratch<T>(len: usize, run: impl FnOnce(&mut [u8]) -> T) -> Option<T> {
+    const LIMIT: usize = 1024 * 1024;
+    thread_local! {
+        static SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+    let use_buffer = |buf: &mut Vec<u8>| {
+        let _scope = owner_scope(Owner::Storage);
+        if len > buf.len() {
+            buf.try_reserve_exact(len - buf.len()).ok()?;
+        }
+        buf.resize(len, 0);
+        Some(run(buf))
+    };
+    if len > LIMIT {
+        return use_buffer(&mut Vec::new());
+    }
+    SCRATCH.with_borrow_mut(|buf| {
+        let result = use_buffer(buf);
+        if buf.capacity() > LIMIT {
+            *buf = Vec::new();
+        }
+        result
+    })
+}
+
 /// As [`zlib`], but inflated into memory of its own and copied to `dst` only once its checksum matches: what the
 /// inflater reads back of what it wrote is then its own, whatever else writes `dst` meanwhile. `dst` is untouched on a
 /// failure. With the bytes written, how what `dst` held differed from them.
 pub fn zlib_apart(src: &[u8], dst: &mut [u8]) -> Result<(usize, Differed), i32> {
-    let mut own = Vec::new();
-    {
-        let _scope = owner_scope(Owner::Storage);
-        if own.try_reserve_exact(dst.len()).is_err() {
-            return Err(error::ZLIB_PARITY_FAIL);
-        }
-        own.resize(dst.len(), 0);
-    }
-    let n = zlib(src, &mut own)?;
-    let differed = Differed::of(&dst[..n], &own[..n]);
-    dst[..n].copy_from_slice(&own[..n]);
-    Ok((n, differed))
+    with_scratch(dst.len(), |own| {
+        let n = zlib(src, own)?;
+        let differed = Differed::of(&dst[..n], &own[..n]);
+        dst[..n].copy_from_slice(&own[..n]);
+        Ok((n, differed))
+    }).ok_or(error::ZLIB_PARITY_FAIL)?
 }
 
 #[cfg(test)]
@@ -129,6 +150,16 @@ mod tests {
 
     fn data() -> Vec<u8> {
         (0..20_000u32).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    #[test]
+    fn scratch_handles_growing_shrinking_and_large_requests() {
+        for len in [8192, 32, 2 * 1024 * 1024, 4096] {
+            assert_eq!(with_scratch(len, |buf| {
+                buf.fill(0xA5);
+                buf.len()
+            }), Some(len));
+        }
     }
 
     #[test]
